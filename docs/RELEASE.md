@@ -15,7 +15,8 @@ There is no hosted CI (it is billed per minute); everything is checked on the ma
 5. Attach `SYNTRAC_<version>_x64-setup.exe` to the release together with its SHA-256 (printed by the build) and say that it is unsigned.
 
 Releases so far: **v0.7.0** is the first with an installer. **v0.7.1** reads the database's schema quickly during an upgrade (`--db-schema`, in place of a
-full check that took minutes on a large database).
+full check that took minutes on a large database). **v0.8.0** quiets Findings on a new install and raises the database schema to 17, so an upgrade to it
+copies the data first (`docs/ALERTS-PLAN.md`, slice Q).
 
 ## Build it
 
