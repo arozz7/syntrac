@@ -164,8 +164,40 @@ fn unreadable_items_are_counted() {
     let source = FakeLaunchSource::with_read(
         "tasks",
         &[LauncherKind::Task],
-        SourceRead { entries: vec![entry(LauncherKind::Task, r"\One", r"C:\a.exe")], unreadable: 3 },
+        SourceRead {
+            entries: vec![entry(LauncherKind::Task, r"\One", r"C:\a.exe")],
+            unreadable: 3,
+            ..SourceRead::default()
+        },
     );
 
     assert_eq!(sweep(&mut repo, &[&source], &[], 100).unreadable, 3);
+}
+
+#[test]
+fn a_per_user_service_keeps_one_entry_across_sign_ins() {
+    let mut repo = InMemoryRepository::default();
+    let kinds = &[LauncherKind::ServiceAuto];
+    let host = r"C:\Windows\System32\svchost.exe";
+    let service = |location: &str| entry(LauncherKind::ServiceAuto, location, host);
+    // As recorded before the names were folded.
+    let before = FakeLaunchSource::new("services", kinds, vec![service("UserSvc_80259")]);
+    sweep(&mut repo, &[&before], &[host], 100);
+
+    let after = FakeLaunchSource::with_read(
+        "services",
+        kinds,
+        SourceRead {
+            // Two signed-in users: two instances, one name.
+            entries: vec![service("UserSvc"), service("UserSvc")],
+            session_services: vec!["UserSvc".into(), "UserSvc".into()],
+            ..SourceRead::default()
+        },
+    );
+    let report = sweep(&mut repo, &[&after], &[host], 200);
+
+    assert_eq!(report.folded, 1);
+    let seen = repo.launchers_of(host).unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!((seen[0].location.as_str(), seen[0].first_seen), ("UserSvc", at(100)));
 }

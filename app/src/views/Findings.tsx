@@ -25,6 +25,7 @@ const FILTERS: Array<{ id: FindingStatus | undefined; label: string; count?: key
   { id: 'not_expected', label: 'Not expected', count: 'notExpected' },
   { id: 'snoozed', label: 'Snoozed', count: 'snoozed' },
   { id: 'expected', label: 'Expected', count: 'expected' },
+  { id: 'resolved', label: 'Resolved', count: 'resolved' },
   { id: undefined, label: 'All' },
 ];
 
@@ -65,13 +66,28 @@ function ceilingText(expectation: ExpectationView): string {
   return `Up to ${formatBytes(ceiling)}`;
 }
 
+/** What the quieting rules did not raise, in numbers: nothing disappears silently. */
+function HeldBack({ detection }: { detection: DetectionView }) {
+  const { heldFirstDay, heldWindows } = detection;
+  if (heldFirstDay === 0 && heldWindows === 0) {
+    return null;
+  }
+  const parts = [
+    heldFirstDay > 0 &&
+      `${heldFirstDay} unusual ${heldFirstDay === 1 ? 'thing' : 'things'} from the first day (its programs are listed below, under what was here)`,
+    heldWindows > 0 &&
+      `${heldWindows} Microsoft ${heldWindows === 1 ? 'program' : 'programs'} (validly signed, in Windows or Program Files; their start entries are still raised)`,
+  ].filter(Boolean);
+  return <p className="muted">Held back, not raised: {parts.join(', and ')}.</p>;
+}
+
 function DetectionNote({ detection }: { detection: DetectionView | null }) {
   if (detection === null) {
     return (
       <p className="muted">
         Detection has not run yet. It is off until it is switched on in the service configuration. When it first runs,
         that moment is when &quot;new&quot; starts counting: everything that exists then is already here and is not
-        raised.
+        raised, and the first day is the baseline.
       </p>
     );
   }
@@ -84,6 +100,14 @@ function DetectionNote({ detection }: { detection: DetectionView | null }) {
           ? 'It has not finished a run yet.'
           : `It last ran ${formatDateTime(detection.lastRunMs)}.`}
       </p>
+      {detection.baselineUntilMs !== null &&
+        detection.baselineUntilMs > (detection.lastRunMs ?? detection.switchedOnMs) && (
+          <p className="muted">
+            The first day is the baseline: until {formatDateTime(detection.baselineUntilMs)}, only what is suspicious is
+            raised.
+          </p>
+        )}
+      <HeldBack detection={detection} />
       {detection.lastError !== null && <p role="alert">The last run had a problem: {detection.lastError}</p>}
     </>
   );
@@ -126,7 +150,7 @@ function statusLine(finding: FindingView): string | null {
     case 'snoozed':
       return finding.snoozedUntilMs === null ? 'Snoozed.' : `Snoozed until ${formatDateTime(finding.snoozedUntilMs)}.`;
     case 'resolved':
-      return 'No longer happening.';
+      return 'Closed: no longer happening, or now held back.';
   }
 }
 

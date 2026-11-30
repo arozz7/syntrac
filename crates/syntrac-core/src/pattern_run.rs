@@ -211,6 +211,7 @@ fn candidate(pattern: &Pattern, pack: &PatternPack, target: &Target<'_>, now: Ti
     evidence.push(format!("Pattern pack {}", pack.version));
     let raised = pattern.raise_if_concerning && !concerns(target.facts, target.class).is_empty();
     Candidate {
+        held: None,
         kind: format!("pattern_{}", pattern.id),
         dedupe_key: format!("pattern_{}:{subject}", pattern.id),
         subject,

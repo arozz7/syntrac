@@ -24,6 +24,7 @@ fn candidate(kind: &str, subject: &str, tier: Tier) -> Candidate {
         dedupe_key: format!("{kind}:{subject}"),
         level: None,
         at: at(10),
+        held: None,
     }
 }
 

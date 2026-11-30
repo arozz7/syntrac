@@ -51,13 +51,19 @@ fn a_program_first_seen_after_the_switch_on_is_raised_and_found_again_it_is_a_hi
         settings(),
     );
 
+    // Its file has not been read yet: the rule waits for that.
+    let DetectTick::Ran(waiting) = worker.tick() else { panic!("ran") };
+    assert_eq!((waiting.candidates, waiting.inserted), (0, 0));
+
+    // Still unread more than an hour after it was first seen: it is raised, and says so.
+    clock.set(t(3, 0));
     let DetectTick::Ran(first) = worker.tick() else { panic!("ran") };
     assert_eq!((first.candidates, first.inserted), (1, 1));
     let found = worker.repository().findings(None, 10).unwrap();
     assert_eq!((found[0].kind.as_str(), found[0].subject.as_str()), ("new_program", NEW.to_lowercase().as_str()));
     assert!(found[0].why.contains("not been read") || found[0].evidence.iter().any(|l| l.contains("not been read")));
 
-    clock.set(t(1, 20));
+    clock.set(t(3, 20));
     let DetectTick::Ran(again) = worker.tick() else { panic!("ran again") };
     assert_eq!((again.inserted, again.touched), (0, 1));
     assert_eq!(worker.repository().findings(None, 10).unwrap()[0].hits, 2);

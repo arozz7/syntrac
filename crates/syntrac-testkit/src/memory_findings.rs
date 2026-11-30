@@ -2,7 +2,8 @@
 
 use syntrac_core::findings::{Expectation, Finding, FindingStatus, FindingWrite, NewExpectation};
 use syntrac_core::{
-    DetectionState, DetectionStateRepository, ExpectationRepository, FindingRepository, RepoError, Timestamp,
+    DetectionState, DetectionStateRepository, ExpectationRepository, FindingRepository, HeldCounts, RepoError,
+    Timestamp, FIRST_DAY_MICROS,
 };
 
 use crate::memory::InMemoryRepository;
@@ -17,6 +18,16 @@ pub(crate) struct FindingsState {
     detection: Option<DetectionState>,
     /// Changes of a file's content, recorded by `save_identity` (see `memory_identity.rs`).
     pub(crate) identity_changes: Vec<syntrac_core::IdentityChange>,
+}
+
+impl InMemoryRepository {
+    pub(crate) fn resolve_open_findings_about(&mut self, subject: &str) {
+        for found in &mut self.findings.findings {
+            if found.status == FindingStatus::Open && found.subject == subject {
+                found.status = FindingStatus::Resolved;
+            }
+        }
+    }
 }
 
 impl FindingRepository for InMemoryRepository {
@@ -73,6 +84,13 @@ impl FindingRepository for InMemoryRepository {
                         found.last_at = found.last_at.max(*at);
                         found.status = FindingStatus::Open;
                         found.snoozed_until = None;
+                    }
+                }
+                FindingWrite::Resolve { id, .. } => {
+                    if let Some(found) =
+                        state.findings.iter_mut().find(|f| f.id == *id && f.status == FindingStatus::Open)
+                    {
+                        found.status = FindingStatus::Resolved;
                     }
                 }
             }
@@ -152,22 +170,32 @@ impl DetectionStateRepository for InMemoryRepository {
     }
 
     fn switch_on(&mut self, now: Timestamp) -> Result<Timestamp, RepoError> {
-        let state = self.findings.detection.get_or_insert(DetectionState {
-            switched_on_at: now,
-            last_run_at: None,
-            last_error: None,
-        });
+        let state = self.findings.detection.get_or_insert_with(|| switched_on(now));
         Ok(state.switched_on_at)
     }
 
     fn record_run(&mut self, at: Timestamp, error: Option<&str>) -> Result<(), RepoError> {
-        let state = self.findings.detection.get_or_insert(DetectionState {
-            switched_on_at: at,
-            last_run_at: None,
-            last_error: None,
-        });
+        let state = self.findings.detection.get_or_insert_with(|| switched_on(at));
         state.last_run_at = Some(at);
         state.last_error = error.map(str::to_owned);
         Ok(())
+    }
+
+    fn record_held(&mut self, held: HeldCounts) -> Result<(), RepoError> {
+        if let Some(state) = &mut self.findings.detection {
+            state.held = held;
+        }
+        Ok(())
+    }
+}
+
+/// The state of a first switch-on, with the end of the first-day baseline.
+fn switched_on(at: Timestamp) -> DetectionState {
+    DetectionState {
+        switched_on_at: at,
+        last_run_at: None,
+        last_error: None,
+        baseline_until: Some(Timestamp::from_micros(at.as_micros().saturating_add(FIRST_DAY_MICROS))),
+        held: HeldCounts::default(),
     }
 }

@@ -42,6 +42,32 @@ fn a_windows_file_is_signed_by_microsoft_through_its_catalog() {
 }
 
 #[test]
+fn the_windows_files_chain_to_a_microsoft_root_whether_signed_by_catalog_or_embedded() {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    // A catalog file, the shell, a part of Windows made by others, and the two other signer names Windows ships with.
+    let files = [
+        system_file("cmd.exe"),
+        format!(r"{root}\explorer.exe"),
+        system_file("curl.exe"),
+        format!(r"{root}\Microsoft.NET\Framework64\v4.0.30319\csc.exe"),
+        format!(r"{root}\Microsoft.NET\Framework64\v4.0.30319\mscorsvw.exe"),
+    ];
+    for path in files.iter().filter(|path| Path::new(path).exists()) {
+        let facts = inspector().inspect(path).unwrap();
+        assert_eq!(facts.signature.microsoft_root, Some(true), "{path}: {:?}", facts.signature);
+        assert!(syntrac_core::is_windows_component(path, &facts, &root[..2]), "{path}: {:?}", facts.signature.signer);
+    }
+}
+
+#[test]
+fn an_unsigned_file_has_no_root_to_speak_of() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = temp_file(dir.path(), "tool.exe", b"abc");
+
+    assert_eq!(inspector().inspect(path.to_str().unwrap()).unwrap().signature.microsoft_root, None);
+}
+
+#[test]
 fn an_unchanged_file_has_the_same_stamp_from_the_cheap_check_and_the_full_read() {
     let path = system_file("cmd.exe");
 

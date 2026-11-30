@@ -19,6 +19,7 @@ use crate::exe_identity::{
 };
 use crate::ports::RepoError;
 use crate::time::Timestamp;
+use crate::windows_component::awaits_root_check;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IdentitySettings {
@@ -71,6 +72,10 @@ pub fn is_due(entry: &IdentityEntry, now: Timestamp, settings: &IdentitySettings
     let Some(record) = &entry.record else { return true };
     if let Some(failure) = &record.failure {
         return after(record.last_attempt, retry_after(failure.attempts)) <= now;
+    }
+    // A reading made before the certificate root was recorded is completed once, whether or not the program has run again.
+    if record.facts.as_ref().is_some_and(awaits_root_check) {
+        return true;
     }
     let ran_since = entry.seen.is_some_and(|seen| seen.last_seen > record.last_attempt);
     ran_since && after(record.last_attempt, settings.recheck_every) <= now
@@ -125,12 +130,12 @@ fn look_at<I: FileInspector + ?Sized>(
     let known_facts = previous.and_then(|record| record.facts.as_ref());
 
     let outcome = match known_facts {
-        Some(facts) => match inspector.stamp(path) {
+        Some(facts) if !awaits_root_check(facts) => match inspector.stamp(path) {
             Ok(stamp) if stamp == facts.stamp => Ok(None),
             Ok(_) => inspector.inspect(path).map(Some),
             Err(error) => Err(error),
         },
-        None => inspector.inspect(path).map(Some),
+        _ => inspector.inspect(path).map(Some),
     };
 
     let attempt = |facts, inspected_at, failure| IdentityRecord {

@@ -94,7 +94,13 @@ fn no_root_for_a_name_without_a_path() {
 
 fn facts(signer: Option<&str>, status: SignatureStatus, company: Option<&str>) -> FileFacts {
     FileFacts {
-        signature: Signature { status, signer: signer.map(str::to_owned), thumbprint: None, kind: None },
+        signature: Signature {
+            status,
+            signer: signer.map(str::to_owned),
+            thumbprint: None,
+            kind: None,
+            microsoft_root: None,
+        },
         version: syntrac_core::VersionInfo { company: company.map(str::to_owned), ..Default::default() },
         ..FileFacts::default()
     }

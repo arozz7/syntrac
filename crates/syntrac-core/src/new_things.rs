@@ -12,22 +12,32 @@
 //!
 //! A tier is `unusual` unless the evidence matches a pattern worth a closer look (a file changed after signing, an unsigned program
 //! in a folder any user can write, a look-alike of a known program, a changed signer): then it is `suspicious`. Never a verdict.
+//!
+//! Something merely unusual is HELD BACK (counted, not raised; slice Q) when it appeared on the first day of detection, which is
+//! the baseline, and a new program also when it is Microsoft's own by evidence (`windows_component`). What is suspicious is never
+//! held back. A new program is not judged until its file has been read, for at most `SIGNATURE_WAIT_MICROS`.
 
 use std::collections::HashSet;
 
 use crate::exe_context::{AccountKind, ContextRepository, ExecutableContext};
 use crate::exe_identity::{FileFacts, IdentityEntry, IdentityRepository, SignatureStatus};
 use crate::exe_location::{classify_location, product_key, LocationClass};
-use crate::findings::{Candidate, Tier};
-use crate::findings_run::{DetectError, Detector};
+use crate::findings::{Candidate, HeldBack, Tier};
+use crate::findings_run::{DetectError, DetectionStateRepository, Detector};
+use crate::folder_protection::system_drive;
 use crate::known::{KnownIndex, KnownProduct, KnownProductRepository, Standing};
 use crate::launchers::{LauncherKind, LauncherRepository, LauncherSeen};
 use crate::ports::RepoError;
 use crate::rollup::Executable;
 use crate::time::Timestamp;
+use crate::windows_component::{awaits_root_check, is_windows_component};
 
-/// At most this many findings of one rule per run; the most serious stay.
+/// At most this many findings of one rule per run; the most serious stay. What is held back is not limited.
 pub const MAX_NEW_PER_RULE: usize = 100;
+
+/// How long a new program waits for the identity worker to read its file before it is judged without (an hour: the first run's
+/// backlog of a few hundred files takes well under that).
+pub const SIGNATURE_WAIT_MICROS: i64 = 3_600 * 1_000_000;
 
 /// What an identity looked like on one side of a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,7 +67,11 @@ pub trait IdentityChangeRepository {
 pub struct NewThingsFacts<'a> {
     /// When detection was first switched on: only what came after counts as new.
     pub since: Timestamp,
+    /// The end of the first-day baseline (`since` when there is none): what is merely unusual and appeared before it is held back.
+    pub settled: Timestamp,
     pub now: Timestamp,
+    /// The Windows drive (`folder_protection::system_drive`).
+    pub system_drive: &'a str,
     pub known: &'a [KnownProduct],
     pub entries: &'a [IdentityEntry],
     pub launchers: &'a [(Executable, Vec<LauncherSeen>)],
@@ -144,11 +158,14 @@ fn sentence(lead: &str, reasons: &[&str]) -> String {
     }
 }
 
-/// Keeps the `MAX_NEW_PER_RULE` most serious, in their order otherwise.
-fn limited(mut found: Vec<Candidate>) -> Vec<Candidate> {
-    found.sort_by_key(|candidate| std::cmp::Reverse(candidate.tier));
-    found.truncate(MAX_NEW_PER_RULE);
-    found
+/// Keeps the `MAX_NEW_PER_RULE` most serious of what is raised, in their order otherwise, then everything held back.
+fn limited(found: Vec<Candidate>) -> Vec<Candidate> {
+    let (held, mut raised): (Vec<Candidate>, Vec<Candidate>) =
+        found.into_iter().partition(|candidate| candidate.held.is_some());
+    raised.sort_by_key(|candidate| std::cmp::Reverse(candidate.tier));
+    raised.truncate(MAX_NEW_PER_RULE);
+    raised.extend(held);
+    raised
 }
 
 fn starts_with_windows_lines(exe: &Executable, launchers: &[(Executable, Vec<LauncherSeen>)]) -> Vec<String> {
@@ -163,7 +180,17 @@ fn starts_with_windows_lines(exe: &Executable, launchers: &[(Executable, Vec<Lau
 
 // ---- new program
 
-/// A program already here (seen before the switch-on) that is the same product by the same maker in the same folder.
+/// Its file is still waiting to be read (or read again), and it has not waited too long. A failed reading is an answer.
+fn awaiting_reading(entry: &IdentityEntry, first_seen: Timestamp, now: Timestamp) -> bool {
+    let waited = now.as_micros().saturating_sub(first_seen.as_micros());
+    waited < SIGNATURE_WAIT_MICROS
+        && entry
+            .record
+            .as_ref()
+            .is_none_or(|record| record.failure.is_none() && record.facts.as_ref().is_none_or(awaits_root_check))
+}
+
+/// A program already here (seen before `since`) that is the same product by the same maker in the same folder.
 fn is_update(new: &IdentityEntry, entries: &[IdentityEntry], since: Timestamp) -> bool {
     let Some(new_key) = product_key(&new.exe.path, facts_of(new)) else { return false };
     if new_key.publisher.is_none() {
@@ -182,14 +209,18 @@ fn new_programs(facts: &NewThingsFacts<'_>) -> Vec<Candidate> {
     let mut found = Vec::new();
     for entry in facts.entries {
         let Some(seen) = entry.seen else { continue };
-        if seen.first_seen < facts.since {
+        if seen.first_seen < facts.since || awaiting_reading(entry, seen.first_seen, facts.now) {
             continue;
         }
         let file = facts_of(entry);
         let standing = index.standing(&entry.exe.path, file);
-        if matches!(standing, Standing::Known { .. }) || is_update(entry, facts.entries, facts.since) {
+        let first_day = seen.first_seen < facts.settled;
+        // After the first day, whatever was seen during it was already here.
+        let already_here_before = if first_day { facts.since } else { facts.settled };
+        if matches!(standing, Standing::Known { .. }) {
             continue;
         }
+        let update = is_update(entry, facts.entries, already_here_before);
         let class = classify_location(&entry.exe.path);
         let mut reasons = concerns(file, class);
         let mut evidence = vec![
@@ -212,7 +243,20 @@ fn new_programs(facts: &NewThingsFacts<'_>) -> Vec<Candidate> {
         evidence.extend(starts_with_windows_lines(&entry.exe, facts.launchers));
         let tier = if reasons.is_empty() { Tier::Unusual } else { Tier::Suspicious };
         let name = file_name(&entry.exe.path);
+        let windows = file.is_some_and(|f| is_windows_component(&entry.exe.path, f, facts.system_drive));
+        // An update is never news. A merely unusual one is still reported as held back, so that a finding raised before its file
+        // could be read is closed; a suspicious one says nothing, as an update never did.
+        if update && tier != Tier::Unusual {
+            continue;
+        }
+        let held = match tier {
+            Tier::Unusual if update => Some(HeldBack::Update),
+            Tier::Unusual if windows => Some(HeldBack::WindowsComponent),
+            Tier::Unusual if first_day => Some(HeldBack::FirstDay),
+            _ => None,
+        };
         found.push(Candidate {
+            held,
             kind: "new_program".into(),
             subject: entry.exe.key.clone(),
             subject_label: name.clone(),
@@ -239,14 +283,22 @@ fn new_start_entries(facts: &NewThingsFacts<'_>) -> Vec<Candidate> {
     let mut found = Vec::new();
     for (exe, entries) in facts.launchers {
         let identity = by_key.get(exe.key.as_str()).copied();
+        let program_seen = identity.and_then(|e| e.seen).map(|seen| seen.first_seen);
         // A program that is itself new has its own finding, which already says how it starts.
-        if identity.and_then(|e| e.seen).is_some_and(|seen| seen.first_seen >= facts.since) {
+        if program_seen.is_some_and(|first| first >= facts.settled) {
             continue;
         }
+        let first_day_program = program_seen.is_some_and(|first| first >= facts.since);
         let file = identity.and_then(facts_of);
         let class = classify_location(&exe.path);
         for entry in entries.iter().filter(|e| e.current && e.first_seen >= facts.since) {
             let reasons = concerns(file, class);
+            let first_day = entry.first_seen < facts.settled;
+            // A suspicious program of the first day was raised itself, and that finding says how it starts.
+            if first_day_program && first_day && !reasons.is_empty() {
+                continue;
+            }
+            let held = (first_day && reasons.is_empty()).then_some(HeldBack::FirstDay);
             let lead = if entry.kind.starts_with_windows() {
                 format!(
                     "New entry: this program starts with Windows via {}, first seen after detection was switched on",
@@ -270,6 +322,7 @@ fn new_start_entries(facts: &NewThingsFacts<'_>) -> Vec<Candidate> {
             let subject = format!("{}|{}|{}", exe.key, entry.kind.as_str(), entry.location.to_lowercase());
             let name = file_name(&exe.path);
             found.push(Candidate {
+                held,
                 kind: "new_start_entry".into(),
                 subject: subject.clone(),
                 subject_label: name.clone(),
@@ -330,6 +383,7 @@ fn changed_files(facts: &NewThingsFacts<'_>) -> Vec<Candidate> {
         let new_content =
             change.new.sha256.as_deref().map_or("unknown".to_owned(), |sha| sha.chars().take(12).collect());
         found.push(Candidate {
+            held: None,
             kind: "changed_file".into(),
             subject: change.exe.key.clone(),
             subject_label: name.clone(),
@@ -362,16 +416,16 @@ fn new_accounts(facts: &NewThingsFacts<'_>) -> Vec<Candidate> {
     let mut seen_subjects: HashSet<String> = HashSet::new();
     for (exe, context) in facts.contexts {
         let identity = by_key.get(exe.key.as_str()).copied();
-        // Only a program that was already here: a new program's first account is not a change.
-        if identity.and_then(|e| e.seen).is_none_or(|seen| seen.first_seen >= facts.since) {
-            continue;
-        }
-        let before: Vec<_> = context.accounts.iter().filter(|a| a.first_seen < facts.since).collect();
-        if before.is_empty() {
-            continue;
-        }
+        let Some(program_seen) = identity.and_then(|e| e.seen).map(|seen| seen.first_seen) else { continue };
         let file = identity.and_then(facts_of);
         for account in context.accounts.iter().filter(|a| a.first_seen >= facts.since) {
+            let first_day = account.first_seen < facts.settled;
+            // From when this account counts as new; only a program that was already here by then can have changed.
+            let cutoff = if first_day { facts.since } else { facts.settled };
+            let before: Vec<_> = context.accounts.iter().filter(|a| a.first_seen < cutoff).collect();
+            if program_seen >= cutoff || before.is_empty() {
+                continue;
+            }
             let subject = format!("{}|{}", exe.key, account.sid.to_lowercase());
             if !seen_subjects.insert(subject.clone()) {
                 continue;
@@ -384,6 +438,7 @@ fn new_accounts(facts: &NewThingsFacts<'_>) -> Vec<Candidate> {
             let previously: Vec<String> = before.iter().map(|a| account_name(&a.name, &a.sid)).collect();
             let reasons: &[&str] = if suspicious { &["it is not validly signed"] } else { &[] };
             found.push(Candidate {
+                held: (first_day && !suspicious).then_some(HeldBack::FirstDay),
                 kind: "new_account".into(),
                 subject: subject.clone(),
                 subject_label: name.clone(),
@@ -434,13 +489,21 @@ impl<R> NewThingsDetector<R> {
 
 impl<R> Detector for NewThingsDetector<R>
 where
-    R: IdentityRepository + LauncherRepository + ContextRepository + KnownProductRepository + IdentityChangeRepository,
+    R: IdentityRepository
+        + LauncherRepository
+        + ContextRepository
+        + KnownProductRepository
+        + IdentityChangeRepository
+        + DetectionStateRepository,
 {
     fn name(&self) -> &'static str {
         "new things"
     }
 
     fn detect(&self, since: Timestamp, now: Timestamp) -> Result<Vec<Candidate>, DetectError> {
+        let state = self.repo.detection_state().map_err(failed("when detection was switched on"))?;
+        let settled = state.map_or(since, |state| state.settled_at().max(since));
+        let drive = system_drive();
         let entries = self.repo.identity_entries().map_err(failed("the programs"))?;
         let known = self.repo.known_products().map_err(failed("the known programs"))?;
         let launchers = self.repo.all_launchers().map_err(failed("the start entries"))?;
@@ -448,7 +511,9 @@ where
         let changes = self.repo.identity_changes_since(since).map_err(failed("the file changes"))?;
         Ok(new_thing_candidates(&NewThingsFacts {
             since,
+            settled,
             now,
+            system_drive: &drive,
             known: &known,
             entries: &entries,
             launchers: &launchers,

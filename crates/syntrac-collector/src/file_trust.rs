@@ -19,8 +19,10 @@ use windows::Win32::Security::Cryptography::Catalog::{
     CryptCATAdminReleaseCatalogContext, CryptCATAdminReleaseContext, CryptCATCatalogInfoFromContext, CATALOG_INFO,
 };
 use windows::Win32::Security::Cryptography::{
-    CertGetCertificateContextProperty, CertGetNameStringW, CERT_CONTEXT, CERT_NAME_SIMPLE_DISPLAY_TYPE,
-    CERT_SHA1_HASH_PROP_ID,
+    CertGetCertificateContextProperty, CertGetNameStringW, CertVerifyCertificateChainPolicy, CERT_CHAIN_CONTEXT,
+    CERT_CHAIN_POLICY_FLAGS, CERT_CHAIN_POLICY_MICROSOFT_ROOT, CERT_CHAIN_POLICY_PARA, CERT_CHAIN_POLICY_STATUS,
+    CERT_CONTEXT, CERT_NAME_SIMPLE_DISPLAY_TYPE, CERT_SHA1_HASH_PROP_ID,
+    MICROSOFT_ROOT_CERT_CHAIN_POLICY_CHECK_APPLICATION_ROOT_FLAG,
 };
 use windows::Win32::Security::WinTrust::{
     WTHelperGetProvCertFromChain, WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust,
@@ -41,8 +43,16 @@ fn failure(message: String) -> InspectError {
 /// What a verification produced: Windows' verdict and, when the file is signed at all, who signed it.
 struct Verified {
     outcome: TrustOutcome,
+    signed_by: SignedBy,
+}
+
+/// The signing certificate, as the verification left it.
+#[derive(Default)]
+struct SignedBy {
     signer: Option<String>,
     thumbprint: Option<String>,
+    /// The chain ends at a Microsoft root.
+    microsoft_root: bool,
 }
 
 /// Reads the signature of `file` (opened from `path`). `Unsigned` is a normal answer, not an error.
@@ -68,7 +78,8 @@ fn signature_of(verified: Verified, kind: SignatureKind) -> Result<Signature, In
         TrustOutcome::NoSignature => return Ok(Signature::default()),
         TrustOutcome::Failed(code) => return Err(failure(format!("the signature check failed ({code:#010x})"))),
     };
-    Ok(Signature { status, signer: verified.signer, thumbprint: verified.thumbprint, kind: Some(kind) })
+    let SignedBy { signer, thumbprint, microsoft_root } = verified.signed_by;
+    Ok(Signature { status, signer, thumbprint, kind: Some(kind), microsoft_root: Some(microsoft_root) })
 }
 
 /// The settings every verification uses: no window, no revocation check, no network.
@@ -90,8 +101,8 @@ fn run_verification(data: &mut WINTRUST_DATA) -> Verified {
     // a live local. The "no window" handle is INVALID_HANDLE_VALUE, as documented.
     let result = unsafe { WinVerifyTrust(HWND(-1), &mut action, std::ptr::from_mut(data).cast()) };
     let outcome = trust_outcome(result);
-    let (signer, thumbprint) = if matches!(outcome, TrustOutcome::NoSignature | TrustOutcome::Failed(_)) {
-        (None, None)
+    let signed_by = if matches!(outcome, TrustOutcome::NoSignature | TrustOutcome::Failed(_)) {
+        SignedBy::default()
     } else {
         // SAFETY: the state handle was just returned by a successful VERIFY and is closed below, after the last use.
         unsafe { signer_of_state(data) }
@@ -99,26 +110,59 @@ fn run_verification(data: &mut WINTRUST_DATA) -> Verified {
     data.dwStateAction = WTD_STATEACTION_CLOSE;
     // SAFETY: closes the state opened above; this must happen exactly once.
     unsafe { WinVerifyTrust(HWND(-1), &mut action, std::ptr::from_mut(data).cast()) };
-    Verified { outcome, signer, thumbprint }
+    Verified { outcome, signed_by }
 }
 
 /// # Safety
 /// `data.hWVTStateData` must be the state of a verification that has not been closed yet.
-unsafe fn signer_of_state(data: &WINTRUST_DATA) -> (Option<String>, Option<String>) {
+unsafe fn signer_of_state(data: &WINTRUST_DATA) -> SignedBy {
     let provider = unsafe { WTHelperProvDataFromStateData(data.hWVTStateData) };
     if provider.is_null() || unsafe { (*provider).csSigners } == 0 {
-        return (None, None);
+        return SignedBy::default();
     }
     let signer = unsafe { WTHelperGetProvSignerFromChain(provider, 0, false, 0) };
     if signer.is_null() {
-        return (None, None);
+        return SignedBy::default();
     }
     let cert = unsafe { WTHelperGetProvCertFromChain(signer, 0) };
     if cert.is_null() || unsafe { (*cert).pCert }.is_null() {
-        return (None, None);
+        return SignedBy::default();
     }
     let context = unsafe { (*cert).pCert };
-    (unsafe { certificate_name(context) }, unsafe { certificate_thumbprint(context) })
+    SignedBy {
+        signer: unsafe { certificate_name(context) },
+        thumbprint: unsafe { certificate_thumbprint(context) },
+        microsoft_root: unsafe { chains_to_microsoft((*signer).pChainContext) },
+    }
+}
+
+/// Asks Windows whether a built certificate chain ends at one of Microsoft's own roots (its product roots, or the root its
+/// application certificates use). Offline: only the chain already built is looked at.
+///
+/// # Safety
+/// `chain` must be null or point to a live chain context.
+unsafe fn chains_to_microsoft(chain: *const CERT_CHAIN_CONTEXT) -> bool {
+    if chain.is_null() {
+        return false;
+    }
+    [CERT_CHAIN_POLICY_FLAGS(0), CERT_CHAIN_POLICY_FLAGS(MICROSOFT_ROOT_CERT_CHAIN_POLICY_CHECK_APPLICATION_ROOT_FLAG)]
+        .into_iter()
+        .any(|flags| {
+            let para = CERT_CHAIN_POLICY_PARA {
+                cbSize: std::mem::size_of::<CERT_CHAIN_POLICY_PARA>() as u32,
+                dwFlags: flags,
+                ..Default::default()
+            };
+            let mut status = CERT_CHAIN_POLICY_STATUS {
+                cbSize: std::mem::size_of::<CERT_CHAIN_POLICY_STATUS>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: the structures are sized and live for the call, and `chain` is live (the caller's promise).
+            let checked = unsafe {
+                CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_MICROSOFT_ROOT, chain, &para, &mut status)
+            };
+            checked.as_bool() && status.dwError == 0
+        })
 }
 
 /// # Safety

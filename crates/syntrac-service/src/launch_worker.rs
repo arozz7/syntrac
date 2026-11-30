@@ -110,6 +110,12 @@ impl<R: LauncherRepository + InstallRepository, C: Clock> LaunchWorker<R, C> {
                             );
                         }
                     }
+                    if report.folded > 0 {
+                        info!(
+                            folded = report.folded,
+                            "Earlier logon-session names of per-user services were folded into their service"
+                        );
+                    }
                     if report.new > 0 {
                         info!(
                             entries = report.entries,

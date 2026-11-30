@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use syntrac_core::rollup::executable_key;
 use syntrac_core::{
-    Executable, LauncherKind, LauncherObservation, LauncherRepository, LauncherSeen, LauncherWrite, RepoError,
-    Timestamp,
+    is_session_of, Executable, LauncherKind, LauncherObservation, LauncherRepository, LauncherSeen, LauncherWrite,
+    RepoError, Timestamp,
 };
 
 use crate::memory::InMemoryRepository;
@@ -18,10 +18,13 @@ struct Entry {
     last_seen: Timestamp,
 }
 
+/// Program key, kind and location.
+type EntryKey = (String, LauncherKind, String);
+
 /// Every entry ever seen, by program key, kind and location; and when each kind was last read completely.
 #[derive(Debug, Default)]
 pub(crate) struct LauncherState {
-    entries: BTreeMap<(String, LauncherKind, String), Entry>,
+    entries: BTreeMap<EntryKey, Entry>,
     sweeps: BTreeMap<LauncherKind, Timestamp>,
 }
 
@@ -83,6 +86,42 @@ impl LauncherRepository for InMemoryRepository {
             self.launchers.sweeps.insert(*kind, moved);
         }
         Ok(write)
+    }
+
+    fn fold_session_services(&mut self, bases: &[String], at: Timestamp) -> Result<u32, RepoError> {
+        let service = |kind: LauncherKind| matches!(kind, LauncherKind::ServiceAuto | LauncherKind::ServiceOther);
+        let entries = &self.launchers.entries;
+        // (the old entry, the entry of its base recorded now)
+        let mut pairs: BTreeMap<EntryKey, Vec<EntryKey>> = BTreeMap::new();
+        for (base_key, base_entry) in entries {
+            let (program, kind, location) = base_key;
+            if !service(*kind) || base_entry.last_seen != at || !bases.contains(location) {
+                continue;
+            }
+            for (old_key, old) in entries {
+                let (other, other_kind, other_location) = old_key;
+                if other == program
+                    && service(*other_kind)
+                    && old.last_seen < at
+                    && is_session_of(other_location, location)
+                {
+                    pairs.entry(old_key.clone()).or_default().push(base_key.clone());
+                }
+            }
+        }
+        let mut folded = 0;
+        for (old_key, base_keys) in pairs {
+            let Some(old) = self.launchers.entries.remove(&old_key) else { continue };
+            for base_key in base_keys {
+                if let Some(base) = self.launchers.entries.get_mut(&base_key) {
+                    base.first_seen = base.first_seen.min(old.first_seen);
+                }
+            }
+            let (program, kind, location) = old_key;
+            self.resolve_open_findings_about(&format!("{program}|{}|{}", kind.as_str(), location.to_lowercase()));
+            folded += 1;
+        }
+        Ok(folded)
     }
 
     fn launchers_of(&self, path: &str) -> Result<Vec<LauncherSeen>, RepoError> {

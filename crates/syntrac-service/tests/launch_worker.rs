@@ -108,6 +108,9 @@ impl LauncherRepository for Flaky {
         }
         self.inner.record_launchers(rows, completed, at)
     }
+    fn fold_session_services(&mut self, bases: &[String], at: Timestamp) -> Result<u32, RepoError> {
+        self.inner.fold_session_services(bases, at)
+    }
     fn launchers_of(&self, path: &str) -> Result<Vec<LauncherSeen>, RepoError> {
         self.inner.launchers_of(path)
     }

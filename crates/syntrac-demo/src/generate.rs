@@ -187,6 +187,7 @@ pub fn generate(path: &Path, now: i64) -> Result<Summary, String> {
                 signer: program.signed.then(|| program.company.to_owned()),
                 thumbprint: None,
                 kind: program.signed.then_some(SignatureKind::Embedded),
+                microsoft_root: None,
             },
             version: VersionInfo {
                 company: (!program.company.is_empty()).then(|| program.company.to_owned()),

@@ -4,8 +4,8 @@
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr};
 
-use syntrac_core::findings::Tier;
-use syntrac_core::new_owner::{new_owner_candidates, NewOwnerFacts, ProgramOwners, ReachedOwner};
+use syntrac_core::findings::{HeldBack, Tier};
+use syntrac_core::new_owner::{new_owner_candidates, with_first_day, NewOwnerFacts, ProgramOwners, ReachedOwner};
 use syntrac_core::{Executable, FileFacts, Owner, Signature, SignatureStatus, Timestamp};
 
 fn at(day: i64) -> Timestamp {
@@ -114,4 +114,24 @@ fn an_unsigned_program_in_program_files_is_unusual_not_suspicious() {
     let found = run(vec![program(r"C:\Program Files\Small\s.exe", unsigned(), &[100], vec![reached(9, 300, "NET")])]);
 
     assert_eq!(found[0].tier, Tier::Unusual);
+}
+
+#[test]
+fn what_only_counts_from_the_switch_on_is_the_first_day_held_back_unless_suspicious() {
+    let one = |path: &str, asn| run(vec![program(path, unsigned(), &[100], vec![reached(9, asn, "NET")])]);
+    let later = one(r"C:\Program Files\A\a.exe", 300);
+    let mut all = one(r"C:\Program Files\A\a.exe", 300);
+    all.extend(one(r"C:\Program Files\B\b.exe", 400));
+    all.extend(one(TOOL, 500));
+
+    let joined = with_first_day(later, all);
+
+    assert_eq!(
+        joined.iter().map(|c| (c.subject_label.as_str(), c.tier, c.held)).collect::<Vec<_>>(),
+        vec![
+            ("a.exe", Tier::Unusual, None),
+            ("b.exe", Tier::Unusual, Some(HeldBack::FirstDay)),
+            ("tool.exe", Tier::Suspicious, None),
+        ]
+    );
 }

@@ -18,7 +18,7 @@ const ENTRIES: &str = "
     SELECT e.path_key, e.path, e.first_seen, e.last_seen, i.exe_id,
            i.last_attempt, i.inspected_at, i.failure_kind, i.failure_message, i.failure_attempts,
            i.size, i.modified, i.sha256, i.signature_status, i.signer, i.thumbprint, i.signature_kind,
-           i.company, i.product, i.description, i.original_filename, i.file_version, i.zone_id
+           i.company, i.product, i.description, i.original_filename, i.file_version, i.zone_id, i.microsoft_root
     FROM executables e LEFT JOIN executable_identity i ON i.exe_id = e.id
     WHERE e.id <> 1";
 
@@ -48,6 +48,7 @@ fn facts_from(row: &Row<'_>) -> Result<Option<FileFacts>, RepoError> {
             signer: text(14)?,
             thumbprint: text(15)?,
             kind,
+            microsoft_root: row.get(23).map_err(backend)?,
         },
         version: VersionInfo {
             company: text(17)?,
@@ -153,8 +154,8 @@ impl IdentityRepository for SqliteStore {
                 "INSERT OR REPLACE INTO executable_identity
                     (exe_id, last_attempt, inspected_at, failure_kind, failure_message, failure_attempts,
                      size, modified, sha256, signature_status, signer, thumbprint, signature_kind,
-                     company, product, description, original_filename, file_version, zone_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+                     company, product, description, original_filename, file_version, zone_id, microsoft_root)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
                 params![
                     exe_id,
                     record.last_attempt.as_micros(),
@@ -175,6 +176,7 @@ impl IdentityRepository for SqliteStore {
                     facts.and_then(|f| f.version.original_filename.as_deref()),
                     facts.and_then(|f| f.version.file_version.as_deref()),
                     facts.and_then(|f| f.zone_id).map(i64::from),
+                    facts.and_then(|f| f.signature.microsoft_root),
                 ],
             )
             .map_err(backend)?;

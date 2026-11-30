@@ -1,7 +1,8 @@
 //! Contract suite for launch records: every `LauncherRepository` (in-memory, SQLite, ...) must pass these, so the two cannot drift
 //! apart.
 
-use syntrac_core::{Executable, LauncherKind, LauncherObservation, LauncherRepository, Timestamp};
+use syntrac_core::findings::{Candidate, FindingStatus, FindingWrite, Tier};
+use syntrac_core::{Executable, FindingRepository, LauncherKind, LauncherObservation, LauncherRepository, Timestamp};
 
 pub fn launcher_contract<R: LauncherRepository>(make: impl Fn() -> R) {
     nothing_recorded_means_nothing_listed(make());
@@ -11,6 +12,49 @@ pub fn launcher_contract<R: LauncherRepository>(make: impl Fn() -> R) {
     a_kind_that_was_not_read_completely_keeps_its_entries_current(make());
     a_program_started_two_ways_has_two_entries_and_keeps_its_first_spelling(make());
     an_older_report_never_moves_last_seen_back(make());
+    earlier_session_names_of_a_per_user_service_are_folded_into_it(make());
+}
+
+fn earlier_session_names_of_a_per_user_service_are_folded_into_it<R: LauncherRepository>(mut repo: R) {
+    let host = r"C:\Windows\System32\svchost.exe";
+    let other = r"C:\Apps\Other.exe";
+    let service = |path: &str, kind, location: &str| entry(path, kind, location, "automatic", "-k group");
+    let auto = LauncherKind::ServiceAuto;
+    let kinds = [LauncherKind::ServiceAuto, LauncherKind::ServiceOther];
+    repo.record_launchers(
+        &[
+            service(host, auto, "UserSvc_80259"),
+            service(host, auto, "Unrelated_80259"),
+            service(other, auto, "UserSvc_abc"),
+        ],
+        &kinds,
+        at(10),
+    )
+    .unwrap();
+    // The next session: recorded under the service's own name. A service that merely looks like a session is still running.
+    repo.record_launchers(
+        &[service(host, auto, "UserSvc"), service(host, auto, "UserSvc_beef"), service(other, auto, "UserSvc_abc")],
+        &kinds,
+        at(20),
+    )
+    .unwrap();
+
+    let folded = repo.fold_session_services(&["UserSvc".to_owned()], at(20)).unwrap();
+
+    assert_eq!(folded, 1);
+    let mut seen: Vec<(String, Timestamp)> =
+        repo.launchers_of(host).unwrap().into_iter().map(|s| (s.location, s.first_seen)).collect();
+    seen.sort();
+    assert_eq!(
+        seen,
+        vec![
+            ("Unrelated_80259".to_owned(), at(10)),
+            ("UserSvc".to_owned(), at(10)),
+            ("UserSvc_beef".to_owned(), at(20)),
+        ]
+    );
+    assert_eq!(repo.launchers_of(other).unwrap().len(), 1, "another program's entry is never folded");
+    assert_eq!(repo.fold_session_services(&["UserSvc".to_owned()], at(20)).unwrap(), 0, "nothing left to fold");
 }
 
 const APP: &str = r"C:\Apps\App.exe";
@@ -135,4 +179,35 @@ fn an_older_report_never_moves_last_seen_back<R: LauncherRepository>(mut repo: R
     let seen = repo.launchers_of(APP).unwrap();
     assert_eq!((seen[0].first_seen, seen[0].last_seen), (at(30), at(50)));
     assert!(seen[0].current);
+}
+
+/// Folding a session's name also closes the open findings that were raised about it.
+pub fn session_fold_findings_contract<R: LauncherRepository + FindingRepository>(mut repo: R) {
+    let host = r"C:\Windows\System32\svchost.exe";
+    let kind = LauncherKind::ServiceAuto;
+    repo.record_launchers(&[entry(host, kind, "UserSvc_80259", "automatic", "")], &[kind], at(10)).unwrap();
+    let subject = format!("{}|service_auto|usersvc_80259", host.to_lowercase());
+    let raised = |subject: &str, kind: &str| {
+        FindingWrite::Insert(Candidate {
+            kind: kind.into(),
+            subject: subject.into(),
+            subject_label: "svchost.exe".into(),
+            tier: Tier::Unusual,
+            title: "New start entry".into(),
+            why: "It is new.".into(),
+            evidence: Vec::new(),
+            dedupe_key: format!("{kind}:{subject}"),
+            level: None,
+            at: at(11),
+            held: None,
+        })
+    };
+    repo.apply_writes(&[raised(&subject, "new_start_entry"), raised("another|subject", "new_start_entry")]).unwrap();
+    repo.record_launchers(&[entry(host, kind, "UserSvc", "automatic", "")], &[kind], at(20)).unwrap();
+
+    repo.fold_session_services(&["UserSvc".to_owned()], at(20)).unwrap();
+
+    let status = |wanted: &str| repo.findings(None, 10).unwrap().into_iter().find(|f| f.subject == wanted).unwrap();
+    assert_eq!(status(&subject).status, FindingStatus::Resolved);
+    assert_eq!(status("another|subject").status, FindingStatus::Open);
 }

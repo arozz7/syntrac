@@ -195,6 +195,13 @@ NOT of the whole machine, so it is never divided by a core count. Instances of o
 Rows written before v16 keep 0 (programs) or NULL (system): "no GPU data", which is not an idle GPU. The per-sample list holds the top N by CPU plus up to five more that use the GPU
 (at least 1%), so a program heavy on the GPU and light on the CPU is named; the rest is summed in `others_*` (`others_gpu_percent` is the largest single value, memory the sum).
 
+## A quiet start (v17)
+
+Migration v17 (additive, no backup needed; `docs/ALERTS-PLAN.md`, slice Q) adds `executable_identity.microsoft_root` (1 or 0: whether the
+certificate chain ends at a Microsoft root; NULL: not signed, or read before v17, in which case a Microsoft-signed file is read again)
+and to `detect_state`: `baseline_until` (end of the first day; NULL for an install switched on more than a week before the upgrade),
+`held_first_day` and `held_windows` (what the last complete detection run held back).
+
 ## Retention
 
 `Retention::purge_before(cutoff)` removes events, flows, metrics older than the cutoff, and ended processes that ended

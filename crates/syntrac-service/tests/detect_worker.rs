@@ -32,6 +32,7 @@ impl Detector for Finds {
             dedupe_key: format!("new_program:{}", self.0),
             level: None,
             at: now,
+            held: None,
         }])
     }
 }

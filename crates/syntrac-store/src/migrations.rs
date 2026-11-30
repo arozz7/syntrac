@@ -473,6 +473,18 @@ pub const MIGRATIONS: &[&str] = &[
     ALTER TABLE rollup_process_hour ADD COLUMN gpu_peak REAL NOT NULL DEFAULT 0;
     ALTER TABLE rollup_process_hour ADD COLUMN gpu_memory_peak INTEGER NOT NULL DEFAULT 0;
     ",
+    // 17: quieting a new install (docs/ALERTS-PLAN.md, slice Q). Additive. `microsoft_root` is whether a file's certificate chain
+    // ends at a Microsoft root (NULL: not signed, or read before). `baseline_until` ends the first day of detection; an install
+    // switched on less than a week before this upgrade gets it too, an older one is left as it was. The held columns are what the
+    // last complete detection run held back.
+    "
+    ALTER TABLE executable_identity ADD COLUMN microsoft_root INTEGER;
+    ALTER TABLE detect_state ADD COLUMN baseline_until INTEGER;
+    ALTER TABLE detect_state ADD COLUMN held_first_day INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE detect_state ADD COLUMN held_windows INTEGER NOT NULL DEFAULT 0;
+    UPDATE detect_state SET baseline_until = switched_on_at + 86400000000
+     WHERE switched_on_at > (CAST(strftime('%s', 'now') AS INTEGER) - 7 * 86400) * 1000000;
+    ",
 ];
 
 /// The migration (1-based number) that rewrites every table. An existing database gets a backup copy before it is applied

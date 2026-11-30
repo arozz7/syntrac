@@ -2,7 +2,9 @@
 
 use syntrac_app_lib::history_findings::{findings_view, review_view, FindingsView};
 use syntrac_core::findings::{Candidate, FindingStatus, FindingWrite, NewExpectation, Tier};
-use syntrac_core::{DetectionStateRepository, ExpectationRepository, FindingRepository, Timestamp};
+use syntrac_core::{
+    DetectionStateRepository, ExpectationRepository, FindingRepository, HeldCounts, Timestamp, FIRST_DAY_MICROS,
+};
 use syntrac_testkit::InMemoryRepository;
 
 const SECOND: i64 = 1_000_000;
@@ -23,6 +25,7 @@ fn candidate(subject: &str, tier: Tier, when: i64) -> Candidate {
         dedupe_key: format!("new_program:{subject}"),
         level: None,
         at: at(when),
+        held: None,
     }
 }
 
@@ -91,6 +94,12 @@ fn detection_is_off_until_a_run_has_switched_it_on_and_then_says_when() {
     let detection = view(&repo, None).detection.expect("on");
     assert_eq!((detection.switched_on_ms, detection.last_run_ms), (1_000_000, Some(1_300_000)));
     assert_eq!(detection.last_error.as_deref(), Some("fails: no data"));
+    assert_eq!(detection.baseline_until_ms, Some(1_000_000 + FIRST_DAY_MICROS / 1_000));
+    assert_eq!((detection.held_first_day, detection.held_windows), (0, 0));
+
+    repo.record_held(HeldCounts { first_day: 12, windows: 4 }).unwrap();
+    let detection = view(&repo, None).detection.expect("on");
+    assert_eq!((detection.held_first_day, detection.held_windows), (12, 4));
 }
 
 #[test]
@@ -263,11 +272,16 @@ fn the_review_lists_what_was_here_before_the_switch_on_with_what_deserves_a_look
 }
 
 #[test]
-fn a_program_after_the_switch_on_is_not_in_the_review_and_an_expectation_takes_a_group_out() {
+fn a_program_after_the_first_day_is_not_in_the_review_and_an_expectation_takes_a_group_out() {
     let mut repo = reviewed_world();
-    // Switched on between the two programs: only the first was already here.
-    repo.switch_on(t(1, 0)).unwrap();
+    // The first day ends between the two programs: only the first was there during it or before.
+    repo.switch_on(Timestamp::from_micros(t(1, 0).as_micros() - FIRST_DAY_MICROS)).unwrap();
     assert_eq!(review_view(&repo, 60, "c:").unwrap().groups.len(), 1);
+
+    // A program that appeared during the first day is offered.
+    let mut repo = reviewed_world();
+    repo.switch_on(t(0, 30)).unwrap();
+    assert_eq!(review_view(&repo, 60, "c:").unwrap().groups.len(), 2);
 
     let mut repo = reviewed_world();
     repo.switch_on(t(5, 0)).unwrap();

@@ -317,6 +317,7 @@ pub fn usage_candidates(facts: &UsageFacts<'_>) -> Vec<Candidate> {
                 )
             };
             found.push(Candidate {
+                held: None,
                 kind: "usage".into(),
                 subject: subject.clone(),
                 subject_label: name.clone(),

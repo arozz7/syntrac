@@ -46,6 +46,7 @@ fn upgrading_keeps_the_findings_gives_them_no_level_and_makes_no_backup() {
             dedupe_key: "usage:p|cpu:1".into(),
             level: Some(61.5),
             at: Timestamp::from_micros(9),
+            held: None,
         })])
         .unwrap();
     assert_eq!(store.findings_for_keys(&["usage:p|cpu:1".into()]).unwrap()[0].level, Some(61.5));

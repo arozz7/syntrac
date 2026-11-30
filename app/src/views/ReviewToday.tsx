@@ -105,7 +105,7 @@ function ReviewBody({ onChanged }: { onChanged: () => void }) {
           <p className="muted">
             {view.switchedOnMs === null
               ? 'Detection has not been switched on yet, so this is every program seen running so far.'
-              : `These programs were already here when detection was switched on (${formatDateTime(view.switchedOnMs)}), so they are never raised as new.`}{' '}
+              : `These programs were here when detection was switched on (${formatDateTime(view.switchedOnMs)}) or appeared during its first day, so they are not raised as new unless something about them is suspicious.`}{' '}
             Look at the ones marked, and say what is expected. For Windows and Program Files, new programs in a folder
             you mark are not raised either; for any other folder only the programs listed here are marked.
           </p>
@@ -127,7 +127,7 @@ function ReviewBody({ onChanged }: { onChanged: () => void }) {
   );
 }
 
-/** What was here when detection was switched on, grouped by product, to look at once. Reads nothing until it is opened. */
+/** What was here when detection was switched on or during its first day, grouped by product, to look at once. Reads nothing until it is opened. */
 export function ReviewToday({ onChanged }: { onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   return (

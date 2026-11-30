@@ -157,6 +157,23 @@ Tests first: the protection rule on a table of paths, creation refused, matching
 
 **Limits.** A toast from a program that is not installed through an installer may show under another name, and clicking it may not open SYNTRAC (the notification plugin offers no click action on Windows): the tray icon is the way in. If the program is killed or the PC is off, nothing is announced until the next start (then the summary above). Toasts say "unusual" and "suspicious", never "malicious".
 **Out of scope.** Toast buttons, sound, a tray program that outlives the app, mail or phone delivery.
+
+## Slice Q: a quiet start on a new machine (approved 2026-11-29; BUILT, see aiChangeLog/phase-Q-quiet-start.md; schema v17)
+**Problem.** On a new laptop the first 31 hours raised 164 findings, none suspicious. Detection started counting "new" before it had
+seen the machine, Windows renames per-user services at each sign-in, and programs were judged before their files were read.
+
+- **Per-user services** (Windows' own mark, `SERVICE_USERSERVICE_INSTANCE`) are recorded under the name without the session suffix.
+  Earlier suffixed entries of the same program are folded into it and their open findings resolved.
+- **Microsoft's own programs, by evidence** (`windows_component.rs`): no `new_program` finding for a valid signature by a listed
+  Microsoft signer whose chain ends at a Microsoft root, in a protected folder of the Windows drive. No list of files or hashes:
+  Windows' signatures and catalogs are that knowledge. No other kind of finding is affected.
+- **Wait for the file** to be read before judging a new program, at most one hour.
+- **First-day baseline:** for 24 hours from the first switch-on, merely unusual `new_program`, `new_start_entry`, `new_account` and
+  `new_owner` candidates are held back; suspicious ones are raised at once. This amends D1. An existing install switched on less than
+  a week before the upgrade gets it too.
+- **Never silent:** held candidates are counted (stored with the detection state, shown on the Findings screen), and an open finding
+  that is now held back is resolved, unless the user ever decided about it.
+
 ## Backtest before anything is switched on (applies to F2, F3, F4 and F5)
 `crates/syntrac-store/examples/rehearse_detect.rs`: on a COPY of the real database, replays the last 30 days hour by hour through the same pure rules and prints how many findings each rule would have raised, the noisiest programs, and a sample of the sentences. Thresholds are tuned from this before the detect worker is enabled by default (`detect_enabled = false` until the user has read the backtest).
 
@@ -183,3 +200,4 @@ S1 (small) -> N1, N2 (small each) -> F1 (largest: schema, ports, pipe, tab) -> F
 9. Slice L1 (live GPU views) approved 2026-11-20 and built: a GPU line on the Overview chart (only when there are readings), a "GPU now" fact, and a "Who is using the GPU" card from the new `gpu_breakdown` query; see `aiChangeLog/phase-L1.md`. App rebuild only (no schema change, no reinstall). The Processes screen is unchanged (it has no live numbers at all).
 10. Slice T (tray helper): T1 approved 2026-11-20 with the official `tauri-plugin-single-instance`; built the same day (`aiChangeLog/phase-T1.md`). T2 (start with Windows, off until switched on) follows after the user has used T1.
 11. Slice T2 (start with Windows) built 2026-11-20 after the user had tried T1 (`aiChangeLog/phase-T2.md`): a tray menu check mark, off until switched on, one value in the user's own Run key that starts the program with `--tray` (no window). The alerts plan, with slices S, N, F, G, L and T, is now complete.
+12. Slice Q (quiet start) approved 2026-11-29: all four changes, with a 24-hour first-day baseline. This amends decision 4 / D1 ("no silent wait"): the wait is not silent, because what it holds back is counted and its programs are listed in the review.

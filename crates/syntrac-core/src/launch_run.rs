@@ -27,6 +27,8 @@ pub struct SweepReport {
     pub unreadable: u32,
     /// Entries never seen before.
     pub new: u32,
+    /// Earlier per-session service entries folded into the service they belong to.
+    pub folded: u32,
     /// The sources that failed, with why.
     pub failed: Vec<(String, String)>,
     /// The Uninstall keys read in the same pass (install records), when that source is used.
@@ -82,11 +84,13 @@ pub fn sweep_launchers<R: LauncherRepository>(
     let mut report = SweepReport::default();
     let mut completed: Vec<LauncherKind> = Vec::new();
     let mut entries: Vec<RawEntry> = Vec::new();
+    let mut session_services: Vec<String> = Vec::new();
     for source in sources {
         match source.read() {
             Ok(read) => {
                 completed.extend_from_slice(source.kinds());
                 report.unreadable += read.unreadable;
+                session_services.extend(read.session_services);
                 entries.extend(read.entries);
             }
             Err(error) => report.failed.push((source.name().to_owned(), error.0)),
@@ -111,5 +115,10 @@ pub fn sweep_launchers<R: LauncherRepository>(
     completed.dedup();
     let write = repo.record_launchers(&rows, &completed, now)?;
     report.new = write.new;
+    if !session_services.is_empty() {
+        session_services.sort();
+        session_services.dedup();
+        report.folded = repo.fold_session_services(&session_services, now)?;
+    }
     Ok(report)
 }

@@ -35,6 +35,7 @@ fn signed(signer: &str, product: Option<&str>) -> FileFacts {
             signer: Some(signer.to_owned()),
             thumbprint: Some("AA11".into()),
             kind: Some(SignatureKind::Embedded),
+            microsoft_root: Some(false),
         },
         version: VersionInfo {
             company: Some("Company".into()),

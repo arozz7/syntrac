@@ -1,6 +1,7 @@
-//! "Review what is here today" (docs/ALERTS-PLAN.md, F4). The programs that were already here when detection was switched on are never
-//! raised as "new", so nothing ever asks about them. This groups them by product (the maker and the install folder) so the user can look
-//! at them once, see which look worth a closer look, and say what is expected. Pure: the entries go in, the groups come out.
+//! "Review what is here today" (docs/ALERTS-PLAN.md, F4). The programs that were already here when detection was switched on, or that
+//! appeared during its first day (the baseline, slice Q), are never raised as merely "new", so nothing ever asks about them. This
+//! groups them by product (the maker and the install folder) so the user can look at them once, see which look worth a closer look,
+//! and say what is expected. Pure: the entries go in, the groups come out.
 
 use std::collections::BTreeMap;
 
@@ -58,15 +59,16 @@ fn trimmed(text: &Option<String>) -> Option<String> {
     text.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned)
 }
 
-/// The groups of programs seen running before `switched_on_at` (every program seen running when detection has not been switched on),
+/// The groups of programs seen running before `seen_before` (the end of the first day; every program seen running when detection has
+/// not been switched on),
 /// that no known product and no expectation of the user covers. Groups with something to look at come first, then the bigger groups.
 pub fn review_groups(
     entries: &[IdentityEntry],
     known: &[KnownProduct],
     expectations: &[Expectation],
-    switched_on_at: Option<Timestamp>,
+    seen_before: Option<Timestamp>,
 ) -> Vec<ReviewGroup> {
-    let by_key = unreviewed(entries, known, expectations, switched_on_at);
+    let by_key = unreviewed(entries, known, expectations, seen_before);
     let mut groups = groups_of(by_key);
     groups.sort_by(|a, b| {
         a.concerns
@@ -85,11 +87,11 @@ pub fn review_group_keys(
     entries: &[IdentityEntry],
     known: &[KnownProduct],
     expectations: &[Expectation],
-    switched_on_at: Option<Timestamp>,
+    seen_before: Option<Timestamp>,
     root: &str,
     publisher: Option<&str>,
 ) -> Vec<String> {
-    let mut keys: Vec<String> = unreviewed(entries, known, expectations, switched_on_at)
+    let mut keys: Vec<String> = unreviewed(entries, known, expectations, seen_before)
         .into_iter()
         .filter(|((group_publisher, group_root), _)| group_root == root && group_publisher.as_deref() == publisher)
         .flat_map(|(_, members)| members.into_iter().map(|member| member.exe.key.clone()))
@@ -100,18 +102,18 @@ pub fn review_group_keys(
 
 type Unreviewed<'a> = BTreeMap<(Option<String>, String), Vec<&'a IdentityEntry>>;
 
-/// The programs seen before the switch-on that no known product and no expectation covers, by (publisher, install folder).
+/// The programs seen before `seen_before` that no known product and no expectation covers, by (publisher, install folder).
 fn unreviewed<'a>(
     entries: &'a [IdentityEntry],
     known: &[KnownProduct],
     expectations: &[Expectation],
-    switched_on_at: Option<Timestamp>,
+    seen_before: Option<Timestamp>,
 ) -> Unreviewed<'a> {
     let index = KnownIndex::build(known.to_vec(), entries.iter().map(|e| (e.exe.path.as_str(), facts_of(e))));
     let mut by_key: Unreviewed<'a> = BTreeMap::new();
     for entry in entries {
         let Some(seen) = entry.seen else { continue };
-        if switched_on_at.is_some_and(|on| seen.first_seen >= on) {
+        if seen_before.is_some_and(|cutoff| seen.first_seen >= cutoff) {
             continue;
         }
         let file = facts_of(entry);

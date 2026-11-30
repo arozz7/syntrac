@@ -2,12 +2,12 @@
 //! these, so the two cannot drift apart. The last tests run whole detection runs through the repositories.
 
 use syntrac_core::findings::{
-    apply_decision, Candidate, Decision, ExpectationScope, FindingStatus, FindingWrite, NewExpectation,
-    ReconcileSettings, Tier,
+    apply_decision, Candidate, Decision, ExpectationScope, FindingStatus, FindingWrite, HeldBack, HeldCounts,
+    NewExpectation, ReconcileSettings, Tier,
 };
 use syntrac_core::{
     run_detection, DetectError, DetectionStateRepository, Detector, ExpectationRepository, FindingRepository,
-    Retention, Timestamp,
+    Retention, Timestamp, FIRST_DAY_MICROS,
 };
 
 pub trait FindingsSubject: FindingRepository + ExpectationRepository + DetectionStateRepository + Retention {}
@@ -26,6 +26,39 @@ pub fn findings_contract<R: FindingsSubject>(make: impl Fn() -> R) {
     findings_expectations_and_state_survive_the_purge_of_detail(make());
     a_run_stores_then_touches_and_expectations_silence_it(make());
     one_detector_failing_does_not_stop_the_others_and_is_recorded(make());
+    the_first_switch_on_starts_a_first_day_and_what_was_held_back_is_remembered(make());
+    a_run_closes_an_open_finding_that_is_now_held_back_and_counts_it(make());
+}
+
+fn the_first_switch_on_starts_a_first_day_and_what_was_held_back_is_remembered<R: FindingsSubject>(mut repo: R) {
+    repo.record_held(HeldCounts { first_day: 1, windows: 1 }).unwrap();
+    assert_eq!(repo.detection_state().unwrap(), None, "nothing to record before the switch-on");
+
+    repo.switch_on(at(100)).unwrap();
+    repo.switch_on(at(500)).unwrap();
+    let state = repo.detection_state().unwrap().unwrap();
+    assert_eq!(state.baseline_until, Some(at(100 + FIRST_DAY_MICROS)), "from the FIRST switch-on");
+    assert_eq!(state.settled_at(), at(100 + FIRST_DAY_MICROS));
+    assert_eq!(state.held, HeldCounts::default());
+
+    repo.record_held(HeldCounts { first_day: 7, windows: 3 }).unwrap();
+    assert_eq!(repo.detection_state().unwrap().unwrap().held, HeldCounts { first_day: 7, windows: 3 });
+}
+
+fn a_run_closes_an_open_finding_that_is_now_held_back_and_counts_it<R: FindingsSubject>(mut repo: R) {
+    let id = insert(&mut repo, "a.exe", Tier::Unusual, 100);
+    let mut held = candidate("a.exe", Tier::Unusual, 0);
+    held.held = Some(HeldBack::WindowsComponent);
+
+    let report = run_detection(&[&Fixed(vec![held])], &mut repo, at(1000), &SETTINGS).unwrap();
+
+    assert_eq!((report.resolved, report.inserted, report.held.windows), (1, 0, 1));
+    assert_eq!(repo.finding(id).unwrap().unwrap().status, FindingStatus::Resolved);
+    assert_eq!(repo.detection_state().unwrap().unwrap().held.windows, 1);
+
+    // A run with a failed detector keeps the earlier counts: its own are incomplete.
+    run_detection(&[&Broken], &mut repo, at(2000), &SETTINGS).unwrap();
+    assert_eq!(repo.detection_state().unwrap().unwrap().held.windows, 1);
 }
 
 pub fn at(micros: i64) -> Timestamp {
@@ -44,6 +77,7 @@ pub fn candidate(subject: &str, tier: Tier, when: i64) -> Candidate {
         dedupe_key: format!("new_program:{subject}"),
         level: None,
         at: at(when),
+        held: None,
     }
 }
 

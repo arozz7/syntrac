@@ -10,8 +10,8 @@ use crate::addr_class::classify_addr;
 use crate::destination_trend::DestinationTrendRepository;
 use crate::exe_identity::{FileFacts, IdentityEntry, IdentityRepository, SignatureStatus};
 use crate::exe_location::classify_location;
-use crate::findings::{Candidate, Tier};
-use crate::findings_run::{DetectError, Detector};
+use crate::findings::{Candidate, HeldBack, Tier};
+use crate::findings_run::{DetectError, DetectionStateRepository, Detector};
 use crate::new_things::concerns;
 use crate::owner_dataset::Owner;
 use crate::owner_refresh::OwnerRepository;
@@ -74,6 +74,7 @@ pub fn new_owner_candidates(facts: &NewOwnerFacts<'_>) -> Vec<Candidate> {
             let mut addresses: Vec<String> = reached.iter().map(|r| r.addr.to_string()).collect();
             addresses.sort();
             found.push(Candidate {
+                held: None,
                 kind: "new_owner".into(),
                 subject: subject.clone(),
                 subject_label: name.clone(),
@@ -100,6 +101,20 @@ pub fn new_owner_candidates(facts: &NewOwnerFacts<'_>) -> Vec<Candidate> {
     found
 }
 
+/// Joins what the rule finds counting from the end of the first day (`settled`) with what it finds counting from the switch-on
+/// (`all`). What only the second has appeared during the first day: it is raised when suspicious and held back when not.
+pub fn with_first_day(settled: Vec<Candidate>, all: Vec<Candidate>) -> Vec<Candidate> {
+    let mut seen: HashSet<String> = settled.iter().map(|candidate| candidate.dedupe_key.clone()).collect();
+    let mut found = settled;
+    for mut candidate in all {
+        if seen.insert(candidate.dedupe_key.clone()) {
+            candidate.held = (candidate.tier == Tier::Unusual).then_some(HeldBack::FirstDay);
+            found.push(candidate);
+        }
+    }
+    found
+}
+
 /// The rule as a detector: finds the programs with addresses first reached after the switch-on, looks every address up in the owner
 /// data, and applies `new_owner_candidates`.
 pub struct NewOwnerDetector<R> {
@@ -116,19 +131,12 @@ fn failed(what: &'static str) -> impl FnOnce(RepoError) -> DetectError {
     move |error| DetectError(format!("could not read {what}: {error}"))
 }
 
-impl<R> Detector for NewOwnerDetector<R>
+impl<R> NewOwnerDetector<R>
 where
     R: DestinationTrendRepository + OwnerRepository + IdentityRepository,
 {
-    fn name(&self) -> &'static str {
-        "new network owners"
-    }
-
-    fn detect(&self, since: Timestamp, now: Timestamp) -> Result<Vec<Candidate>, DetectError> {
-        // Without the owner data there is nothing to compare: the rule is off (the Findings screen says so).
-        if self.repo.dataset_info().map_err(failed("the owner data"))?.is_none() {
-            return Ok(Vec::new());
-        }
+    /// What the rule finds when "new" counts from `since`.
+    fn counting_from(&self, since: Timestamp, now: Timestamp) -> Result<Vec<Candidate>, DetectError> {
         let pairs = self.repo.new_pairs(since).map_err(failed("the new addresses"))?;
         if pairs.is_empty() {
             return Ok(Vec::new());
@@ -174,5 +182,28 @@ where
             programs.push(ProgramOwners { exe, facts, is_new, earlier_owners, reached });
         }
         Ok(new_owner_candidates(&NewOwnerFacts { now, programs: &programs }))
+    }
+}
+
+impl<R> Detector for NewOwnerDetector<R>
+where
+    R: DestinationTrendRepository + OwnerRepository + IdentityRepository + DetectionStateRepository,
+{
+    fn name(&self) -> &'static str {
+        "new network owners"
+    }
+
+    fn detect(&self, since: Timestamp, now: Timestamp) -> Result<Vec<Candidate>, DetectError> {
+        // Without the owner data there is nothing to compare: the rule is off (the Findings screen says so).
+        if self.repo.dataset_info().map_err(failed("the owner data"))?.is_none() {
+            return Ok(Vec::new());
+        }
+        let state = self.repo.detection_state().map_err(failed("when detection was switched on"))?;
+        let settled = state.map_or(since, |state| state.settled_at().max(since));
+        let all = self.counting_from(since, now)?;
+        if settled == since {
+            return Ok(all);
+        }
+        Ok(with_first_day(self.counting_from(settled, now)?, all))
     }
 }

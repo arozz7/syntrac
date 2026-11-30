@@ -167,6 +167,23 @@ harmless**. There are three tiers:
 | Usage | A program used clearly more than it usually does: more than 3 times its own usual (95th percentile) and 1.5 times its busiest hour, over a floor, for two hours in a row (or ten times its busiest hour of uploading in one hour). CPU, memory, GPU, GPU memory, bytes sent and bytes received |
 | Known pattern | One of a fixed set of rules (in `config/patterns`) tied to a public ATT&CK technique name, such as a remote-access tool, a name pretending to be a Windows program, or an unsigned program that keeps the GPU busy for hours. See [docs/PATTERNS.md](PATTERNS.md) |
 
+**What is not raised.** Two rules keep a new machine quiet. Neither ever holds back anything *suspicious*, and the Findings screen
+says how much they are holding back.
+
+- **The first day is the baseline.** For 24 hours after detection is first switched on, what is only *unusual* (a new program, start
+  entry, account or network owner) is counted instead of raised. The programs are listed under *What was here when detection was
+  switched on*, so you can look at them. Start entries, accounts and network owners from that day are only counted; a program's
+  start entries are shown on its page under Programs.
+- **Microsoft's own programs.** A *new program* is not raised when all of these hold: its signature is valid, the signer is one
+  Microsoft ships Windows and its products with, the certificate chain ends at a Microsoft root, and the file is in a protected
+  folder (Windows or Program Files). There is no list of file names. This covers *new programs* only: a new start entry, a changed
+  file, unusual usage and the known patterns still look at these programs, because a genuine Windows program can be used to run
+  something else.
+
+A new program is judged once its file has been read (it waits at most an hour; a file that cannot be read is raised and says so).
+Windows gives per-user services a new name at every sign-in (`CDPUserSvc_5dec4`); SYNTRAC records them under the service's own name.
+An open finding that one of these rules now covers moves to **Resolved**. One you reopen stays open.
+
 **Your decisions** (buttons under each finding):
 
 - **Expected this time:** it is fine now; if it comes back it is raised again.
@@ -181,12 +198,13 @@ harmless**. There are three tiers:
 
 Decisions are listed on the Findings screen ("What you told SYNTRAC is expected"), with who said it and when, and can be removed.
 
-**Review what is here today** (at the bottom of the Findings screen) groups the programs that were already on the machine when detection
-was switched on, by folder and maker, so you can mark the ones you know in a few clicks instead of waiting for each to be raised. A
+**Review what is here today** (at the bottom of the Findings screen) groups the programs that were on the machine when detection
+was switched on or appeared during its first day, by folder and maker, so you can mark the ones you know in a few clicks instead of waiting for each to be raised. A
 folder that ordinary programs can write to is marked program by program, never as a whole folder.
 
-**The first days.** Detection counts *new* from the moment it was switched on, and a program's usage is judged against its own history, which
-needs about 48 active hours before it is compared. Expect the screen to be quiet at first and to get better with time.
+**The first days.** Detection counts *new* from the moment it was switched on (the first day raises only what is suspicious, above), and a
+program's usage is judged against its own history, which needs about 48 active hours before it is compared. Expect the screen to be quiet
+at first and to get better with time.
 
 ## Notifications, the tray icon and starting with Windows
 

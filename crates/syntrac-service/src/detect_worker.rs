@@ -83,10 +83,13 @@ impl<R: FindingRepository + ExpectationRepository + DetectionStateRepository, C:
                     for (detector, why) in &report.failed {
                         warn!(detector = detector.as_str(), %why, "A detector could not run this time");
                     }
-                    if report.inserted > 0 || report.reopened > 0 {
+                    if report.inserted > 0 || report.reopened > 0 || report.resolved > 0 {
                         info!(
                             inserted = report.inserted,
                             reopened = report.reopened,
+                            resolved = report.resolved,
+                            held_first_day = report.held.first_day,
+                            held_windows = report.held.windows,
                             suppressed = report.suppressed,
                             overflow = report.overflow,
                             "Detection raised findings"

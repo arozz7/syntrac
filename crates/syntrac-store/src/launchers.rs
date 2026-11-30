@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use rusqlite::{params, Transaction};
 use syntrac_core::rollup::executable_key;
 use syntrac_core::{
-    Executable, LauncherKind, LauncherObservation, LauncherRepository, LauncherSeen, LauncherWrite, RepoError,
-    Timestamp,
+    is_session_of, Executable, LauncherKind, LauncherObservation, LauncherRepository, LauncherSeen, LauncherWrite,
+    RepoError, Timestamp,
 };
 
 use crate::connection::{backend, SqliteStore};
@@ -46,6 +46,49 @@ fn record_one(
     )
     .map_err(backend)?;
     Ok(())
+}
+
+/// A service entry recorded under the name one logon session gave it.
+struct SessionEntry {
+    exe_id: i64,
+    exe_key: String,
+    kind: String,
+    location: String,
+    base: String,
+    first_seen: i64,
+}
+
+/// The entries `fold_session_services` folds: named as a session of one of `bases`, not seen at `at`, and belonging to a
+/// program for which that base WAS recorded at `at`.
+fn session_entries(tx: &Transaction<'_>, bases: &[String], at: Timestamp) -> Result<Vec<SessionEntry>, RepoError> {
+    let mut statement = tx
+        .prepare(
+            "SELECT o.exe_id, e.path_key, o.kind, o.location, b.location, o.first_seen
+             FROM executable_launchers b
+             JOIN executable_launchers o ON o.exe_id = b.exe_id
+             JOIN executables e ON e.id = o.exe_id
+             WHERE b.location = ?1 AND b.last_seen = ?2 AND b.kind IN ('service_auto', 'service_other')
+               AND o.last_seen < ?2 AND o.kind IN ('service_auto', 'service_other')",
+        )
+        .map_err(backend)?;
+    let mut found: BTreeMap<(i64, String, String), SessionEntry> = BTreeMap::new();
+    for base in bases {
+        let mut rows = statement.query(params![base, at.as_micros()]).map_err(backend)?;
+        while let Some(row) = rows.next().map_err(backend)? {
+            let old = SessionEntry {
+                exe_id: row.get(0).map_err(backend)?,
+                exe_key: row.get(1).map_err(backend)?,
+                kind: row.get(2).map_err(backend)?,
+                location: row.get(3).map_err(backend)?,
+                base: row.get(4).map_err(backend)?,
+                first_seen: row.get(5).map_err(backend)?,
+            };
+            if is_session_of(&old.location, base) {
+                found.insert((old.exe_id, old.kind.clone(), old.location.clone()), old);
+            }
+        }
+    }
+    Ok(found.into_values().collect())
 }
 
 /// Every entry, optionally of one program, with the program's key and path; `current` is whether the entry was still there when
@@ -110,6 +153,30 @@ impl LauncherRepository for SqliteStore {
         }
         tx.commit().map_err(backend)?;
         Ok(write)
+    }
+
+    fn fold_session_services(&mut self, bases: &[String], at: Timestamp) -> Result<u32, RepoError> {
+        let tx = self.conn.transaction().map_err(backend)?;
+        let mut folded = 0;
+        for old in session_entries(&tx, bases, at)? {
+            tx.execute(
+                "UPDATE executable_launchers SET first_seen = MIN(first_seen, ?4)
+                 WHERE exe_id = ?1 AND location = ?2 AND last_seen = ?3 AND kind IN ('service_auto', 'service_other')",
+                params![old.exe_id, old.base, at.as_micros(), old.first_seen],
+            )
+            .map_err(backend)?;
+            tx.execute(
+                "DELETE FROM executable_launchers WHERE exe_id = ?1 AND kind = ?2 AND location = ?3",
+                params![old.exe_id, old.kind, old.location],
+            )
+            .map_err(backend)?;
+            let subject = format!("{}|{}|{}", old.exe_key, old.kind, old.location.to_lowercase());
+            tx.execute("UPDATE findings SET status = 'resolved' WHERE status = 'open' AND subject = ?1", [subject])
+                .map_err(backend)?;
+            folded += 1;
+        }
+        tx.commit().map_err(backend)?;
+        Ok(folded)
     }
 
     fn launchers_of(&self, path: &str) -> Result<Vec<LauncherSeen>, RepoError> {

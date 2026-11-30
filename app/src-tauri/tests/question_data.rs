@@ -85,6 +85,7 @@ fn candidate(n: i64) -> Candidate {
         dedupe_key: format!("key {n}"),
         level: None,
         at: at_secs(secs(1, n)),
+        held: None,
     }
 }
 

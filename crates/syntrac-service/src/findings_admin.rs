@@ -65,8 +65,9 @@ where
     let entries = repo.identity_entries().map_err(read)?;
     let known = repo.known_products().map_err(read)?;
     let expectations = repo.expectations().map_err(read)?;
-    let switched_on = repo.detection_state().map_err(read)?.map(|state| state.switched_on_at);
-    Ok(review_group_keys(&entries, &known, &expectations, switched_on, root, publisher))
+    // The review offers what was seen up to the end of the first day: that is what was held back as the baseline.
+    let settled = repo.detection_state().map_err(read)?.map(|state| state.settled_at());
+    Ok(review_group_keys(&entries, &known, &expectations, settled, root, publisher))
 }
 
 fn parse(decision: &str, days: Option<u32>, note: Option<&str>, scope: Option<&str>) -> Result<Decision, String> {

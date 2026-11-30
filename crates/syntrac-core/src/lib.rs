@@ -55,6 +55,7 @@ pub mod time;
 pub mod tool_chat;
 pub mod trend;
 pub mod usage;
+pub mod windows_component;
 
 pub use addr_class::{classify_addr, AddrClass};
 pub use clean_text::clean_text;
@@ -79,12 +80,12 @@ pub use exe_identity::{
 pub use exe_location::{classify_location, install_root, product_key, LocationClass, ProductKey};
 pub use findings::{
     apply_decision, build_scope_of, expectation_covers, folder_scope_of, reconcile, Candidate, Decision,
-    DecisionEffect, DecisionError, Expectation, ExpectationScope, Finding, FindingStatus, FindingWrite, NewExpectation,
-    ReconcileSettings, Reconciled, Tier, BUILD_FOLDER_PREFIX, FOLDER_SCOPE_PREFIX,
+    DecisionEffect, DecisionError, Expectation, ExpectationScope, Finding, FindingStatus, FindingWrite, HeldBack,
+    HeldCounts, NewExpectation, ReconcileSettings, Reconciled, Tier, BUILD_FOLDER_PREFIX, FOLDER_SCOPE_PREFIX,
 };
 pub use findings_run::{
     clean_candidate, run_detection, DetectError, DetectionState, DetectionStateRepository, Detector,
-    ExpectationRepository, FindingRepository, RunReport,
+    ExpectationRepository, FindingRepository, RunReport, FIRST_DAY_MICROS,
 };
 pub use flow::{Destination, FlowAggregator, FlowRow};
 pub use folder_protection::{
@@ -107,8 +108,8 @@ pub use known::{
 pub use launch_run::{sweep_launchers, SweepReport};
 pub use launch_target::{launch_target, LaunchTarget};
 pub use launchers::{
-    LaunchSource, LaunchSourceError, LauncherKind, LauncherObservation, LauncherRepository, LauncherSeen,
-    LauncherWrite, RawEntry, SourceRead,
+    is_session_of, session_base_name, LaunchSource, LaunchSourceError, LauncherKind, LauncherObservation,
+    LauncherRepository, LauncherSeen, LauncherWrite, RawEntry, SourceRead,
 };
 pub use metrics::{
     CpuBreakdown, CpuContribution, GpuBreakdown, GpuContribution, MetricsSample, OtherProcesses, ProcessMetric,
@@ -149,3 +150,4 @@ pub use usage::{
     cpu_floor_for_cores, usage_candidates, FlaggedSpan, ProcessHourRow, TrafficHourRow, UsageDetector, UsageFacts,
     UsageRepository, UsageSettings, MAX_USAGE_PER_RUN,
 };
+pub use windows_component::{awaits_root_check, is_windows_component};

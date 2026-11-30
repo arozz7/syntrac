@@ -82,7 +82,14 @@ export function reviewView(overrides: Partial<ReviewView> = {}): ReviewView {
 export function findingsView(overrides: Partial<FindingsView> = {}): FindingsView {
   return {
     digest: { windowHours: 24, newDestinations: 0, newOwners: 0, ownerData: true, newInBuildFolders: 0 },
-    detection: { switchedOnMs: NOW - 5 * 86_400_000, lastRunMs: NOW - 120_000, lastError: null },
+    detection: {
+      switchedOnMs: NOW - 5 * 86_400_000,
+      lastRunMs: NOW - 120_000,
+      lastError: null,
+      baselineUntilMs: NOW - 4 * 86_400_000,
+      heldFirstDay: 0,
+      heldWindows: 0,
+    },
     counts: { open: 2, notExpected: 1, snoozed: 0, expected: 3, resolved: 0 },
     findings: [
       findingRow(),

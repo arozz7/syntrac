@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiProvider } from '../api/ApiContext';
+import type { DetectionView } from '../api/types';
 import { AiEnabledProvider } from '../components/AiEnabled';
 import { aiSettings } from '../test/fakeAi';
 import { expectationRow, findingRow, findingsView, makeFakeApi } from '../test/fakeApi';
@@ -161,11 +162,66 @@ describe('Findings: is detection on', () => {
     show(
       makeFakeApi({
         findings: vi.fn(async () =>
-          ok(findingsView({ detection: { switchedOnMs: 1, lastRunMs: 2, lastError: 'fails: no data' } })),
+          ok(findingsView({ detection: { ...findingsView().detection!, lastError: 'fails: no data' } })),
         ),
       }),
     );
     expect((await screen.findByRole('alert')).textContent).toMatch(/fails: no data/);
+  });
+});
+
+describe('Findings: what is held back is never silent', () => {
+  const detection = (overrides: Partial<DetectionView>) =>
+    makeFakeApi({
+      findings: vi.fn(async () =>
+        ok(
+          findingsView({
+            detection: {
+              switchedOnMs: 1_000,
+              lastRunMs: 2_000,
+              lastError: null,
+              baselineUntilMs: null,
+              heldFirstDay: 0,
+              heldWindows: 0,
+              ...overrides,
+            },
+          }),
+        ),
+      ),
+    });
+
+  it('counts what was held back, by reason', async () => {
+    show(detection({ heldFirstDay: 99, heldWindows: 1 }));
+
+    const note = await screen.findByText(/held back, not raised/i);
+    expect(note.textContent).toMatch(/99 unusual things from the first day/);
+    expect(note.textContent).toMatch(/1 Microsoft program\b/);
+  });
+
+  it('says nothing about holding back when nothing is held', async () => {
+    show(detection({}));
+
+    await screen.findByText(/on since/i);
+    expect(screen.queryByText(/held back/i)).toBeNull();
+  });
+
+  it('says while the first day is still running, and stops saying it afterwards', async () => {
+    show(detection({ baselineUntilMs: 90_000_000 }));
+    expect(await screen.findByText(/first day is the baseline/i)).toBeTruthy();
+    cleanup();
+
+    show(detection({ baselineUntilMs: 1_500 }));
+    await screen.findByText(/on since/i);
+    expect(screen.queryByText(/first day is the baseline/i)).toBeNull();
+  });
+
+  it('can list the resolved findings, which is where closed ones go', async () => {
+    const api = show();
+    await screen.findByText('New program tool.exe');
+
+    await userEvent.click(screen.getByRole('button', { name: /Resolved \(0\)/ }));
+
+    await waitFor(() => expect(api.findings).toHaveBeenLastCalledWith('resolved'));
   });
 });
 

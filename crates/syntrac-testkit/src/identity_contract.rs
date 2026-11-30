@@ -303,6 +303,7 @@ fn every_field_survives_storage<R: IdentitySubject>(mut repo: R) {
             signer: Some("CN=Acme, O=Acme Ltd".into()),
             thumbprint: Some("AB12CD".into()),
             kind: Some(syntrac_core::SignatureKind::Catalog),
+            microsoft_root: Some(true),
         },
         version: syntrac_core::VersionInfo {
             company: Some("Acme".into()),

@@ -23,6 +23,7 @@ fn candidate(subject: &str) -> Candidate {
         dedupe_key: format!("new_program:{subject}"),
         level: None,
         at: Timestamp::from_micros(10),
+        held: None,
     }
 }
 

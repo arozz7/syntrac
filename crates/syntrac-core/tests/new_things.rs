@@ -1,6 +1,6 @@
 //! The "new thing" rules (docs/ALERTS-PLAN.md, F2): what is raised, what is not, and the words that say why. All pure.
 
-use syntrac_core::findings::{Candidate, Tier};
+use syntrac_core::findings::{Candidate, HeldBack, Tier};
 use syntrac_core::new_things::{new_thing_candidates, ChangeFacts, IdentityChange, NewThingsFacts, MAX_NEW_PER_RULE};
 use syntrac_core::{
     AccountKind, AccountSeen, Executable, ExecutableContext, FileFacts, IdentityEntry, IdentityRecord, KnownProduct,
@@ -75,6 +75,8 @@ impl World {
     fn run(&self) -> Vec<Candidate> {
         new_thing_candidates(&NewThingsFacts {
             since: at(SINCE),
+            settled: at(SINCE),
+            system_drive: "c:",
             now: at(20),
             known: &self.known,
             entries: &self.entries,
@@ -208,7 +210,7 @@ fn a_new_version_in_a_new_folder_of_a_product_already_here_is_an_update_not_a_ne
         ..World::default()
     };
 
-    assert!(world.of_kind("new_program").is_empty());
+    assert!(world.of_kind("new_program").iter().all(|c| c.held == Some(HeldBack::Update)), "never raised");
 }
 
 #[test]

@@ -63,6 +63,9 @@ pub struct Signature {
     /// SHA-1 thumbprint of the signing certificate, as Windows shows it (upper-case hex).
     pub thumbprint: Option<String>,
     pub kind: Option<SignatureKind>,
+    /// Whether the certificate chain ends at a Microsoft root, as the operating system judged it. `None`: not signed, or read
+    /// before this was recorded.
+    pub microsoft_root: Option<bool>,
 }
 
 /// The version resource of the file. Anyone can write anything here: a label, not proof.

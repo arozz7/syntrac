@@ -97,6 +97,11 @@ pub struct DetectionView {
     pub last_run_ms: Option<i64>,
     /// What went wrong in the last run, in plain words.
     pub last_error: Option<String>,
+    /// When the first-day baseline ends (or ended); `None` for an install from before there was one.
+    pub baseline_until_ms: Option<i64>,
+    /// What the last complete run held back: unusual things of the first day, and Microsoft's own programs.
+    pub held_first_day: u32,
+    pub held_windows: u32,
 }
 
 /// What appeared in the last day, counted and not raised: new internet addresses, and networks never reached before. A digest, not
@@ -277,16 +282,18 @@ pub struct ReviewView {
     pub groups: Vec<ReviewGroupView>,
 }
 
-/// "Review what is here today": the groups of programs seen before the switch-on that no known product and no expectation covers.
+/// "Review what is here today": the groups of programs seen before the end of the first day of detection that no known product and
+/// no expectation covers.
 pub fn review_view<R>(repo: &R, limit: usize, system_drive: &str) -> Result<ReviewView, RepoError>
 where
     R: IdentityRepository + KnownProductRepository + ExpectationRepository + DetectionStateRepository,
 {
-    let switched_on = repo.detection_state()?.map(|state| state.switched_on_at);
-    let groups = review_groups(&repo.identity_entries()?, &repo.known_products()?, &repo.expectations()?, switched_on);
+    let state = repo.detection_state()?;
+    let settled = state.as_ref().map(|state| state.settled_at());
+    let groups = review_groups(&repo.identity_entries()?, &repo.known_products()?, &repo.expectations()?, settled);
     let total_groups = groups.len();
     Ok(ReviewView {
-        switched_on_ms: switched_on.map(ms),
+        switched_on_ms: state.map(|state| ms(state.switched_on_at)),
         total_groups,
         groups: groups
             .into_iter()
@@ -349,6 +356,9 @@ where
             switched_on_ms: ms(state.switched_on_at),
             last_run_ms: state.last_run_at.map(ms),
             last_error: state.last_error,
+            baseline_until_ms: state.baseline_until.map(ms),
+            held_first_day: state.held.first_day,
+            held_windows: state.held.windows,
         }),
         counts,
         findings: repo

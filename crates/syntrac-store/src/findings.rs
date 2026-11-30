@@ -4,7 +4,8 @@
 use rusqlite::{params, OptionalExtension, Row};
 use syntrac_core::findings::{Expectation, Finding, FindingStatus, FindingWrite, NewExpectation, Tier};
 use syntrac_core::{
-    DetectionState, DetectionStateRepository, ExpectationRepository, FindingRepository, RepoError, Timestamp,
+    DetectionState, DetectionStateRepository, ExpectationRepository, FindingRepository, HeldCounts, RepoError,
+    Timestamp, FIRST_DAY_MICROS,
 };
 
 use crate::codec::to_u64;
@@ -143,6 +144,10 @@ impl FindingRepository for SqliteStore {
                     )
                     .map_err(backend)?;
                 }
+                FindingWrite::Resolve { id, .. } => {
+                    tx.execute("UPDATE findings SET status = 'resolved' WHERE id = ?1 AND status = 'open'", [id])
+                        .map_err(backend)?;
+                }
             }
         }
         tx.commit().map_err(backend)
@@ -240,24 +245,27 @@ impl ExpectationRepository for SqliteStore {
 impl DetectionStateRepository for SqliteStore {
     fn detection_state(&self) -> Result<Option<DetectionState>, RepoError> {
         self.conn
-            .query_row("SELECT switched_on_at, last_run_at, last_error FROM detect_state WHERE id = 1", [], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?, row.get::<_, Option<String>>(2)?))
-            })
+            .query_row(
+                "SELECT switched_on_at, last_run_at, last_error, baseline_until, held_first_day, held_windows
+                 FROM detect_state WHERE id = 1",
+                [],
+                |row| {
+                    let held = |index| row.get::<_, i64>(index).map(|n| u32::try_from(to_u64(n)).unwrap_or(u32::MAX));
+                    Ok(DetectionState {
+                        switched_on_at: Timestamp::from_micros(row.get(0)?),
+                        last_run_at: row.get::<_, Option<i64>>(1)?.map(Timestamp::from_micros),
+                        last_error: row.get(2)?,
+                        baseline_until: row.get::<_, Option<i64>>(3)?.map(Timestamp::from_micros),
+                        held: HeldCounts { first_day: held(4)?, windows: held(5)? },
+                    })
+                },
+            )
             .optional()
             .map_err(backend)
-            .map(|found| {
-                found.map(|(on, run, error)| DetectionState {
-                    switched_on_at: Timestamp::from_micros(on),
-                    last_run_at: run.map(Timestamp::from_micros),
-                    last_error: error,
-                })
-            })
     }
 
     fn switch_on(&mut self, now: Timestamp) -> Result<Timestamp, RepoError> {
-        self.conn
-            .execute("INSERT OR IGNORE INTO detect_state (id, switched_on_at) VALUES (1, ?1)", [now.as_micros()])
-            .map_err(backend)?;
+        self.start_detection(now)?;
         let on: i64 = self
             .conn
             .query_row("SELECT switched_on_at FROM detect_state WHERE id = 1", [], |row| row.get(0))
@@ -266,13 +274,35 @@ impl DetectionStateRepository for SqliteStore {
     }
 
     fn record_run(&mut self, at: Timestamp, error: Option<&str>) -> Result<(), RepoError> {
-        self.conn
-            .execute("INSERT OR IGNORE INTO detect_state (id, switched_on_at) VALUES (1, ?1)", [at.as_micros()])
-            .map_err(backend)?;
+        self.start_detection(at)?;
         self.conn
             .execute(
                 "UPDATE detect_state SET last_run_at = ?1, last_error = ?2 WHERE id = 1",
                 params![at.as_micros(), error],
+            )
+            .map_err(backend)?;
+        Ok(())
+    }
+
+    fn record_held(&mut self, held: HeldCounts) -> Result<(), RepoError> {
+        self.conn
+            .execute(
+                "UPDATE detect_state SET held_first_day = ?1, held_windows = ?2 WHERE id = 1",
+                params![held.first_day, held.windows],
+            )
+            .map_err(backend)?;
+        Ok(())
+    }
+}
+
+impl SqliteStore {
+    /// The one row of the detection state, made at the first switch-on with the end of the first-day baseline.
+    fn start_detection(&mut self, now: Timestamp) -> Result<(), RepoError> {
+        let until = now.as_micros().saturating_add(FIRST_DAY_MICROS);
+        self.conn
+            .execute(
+                "INSERT OR IGNORE INTO detect_state (id, switched_on_at, baseline_until) VALUES (1, ?1, ?2)",
+                [now.as_micros(), until],
             )
             .map_err(backend)?;
         Ok(())

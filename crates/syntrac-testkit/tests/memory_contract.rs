@@ -118,3 +118,8 @@ fn in_memory_repository_satisfies_the_usage_contract() {
 fn in_memory_repository_satisfies_the_process_window_contract() {
     syntrac_testkit::process_window_contract::process_window_contract(InMemoryRepository::default);
 }
+
+#[test]
+fn in_memory_repository_closes_findings_about_folded_session_names() {
+    syntrac_testkit::launcher_contract::session_fold_findings_contract(InMemoryRepository::default());
+}

@@ -37,6 +37,7 @@ fn candidate() -> Candidate {
         dedupe_key: r"new_program:c:\apps\a.exe".into(),
         level: None,
         at: Timestamp::from_micros(50),
+        held: None,
     }
 }
 

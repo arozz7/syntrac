@@ -4,7 +4,8 @@
 
 use crate::clean_text::clean_text;
 use crate::findings::{
-    reconcile, Candidate, Expectation, Finding, FindingStatus, FindingWrite, NewExpectation, ReconcileSettings,
+    reconcile, Candidate, Expectation, Finding, FindingStatus, FindingWrite, HeldCounts, NewExpectation,
+    ReconcileSettings,
 };
 use crate::ports::RepoError;
 use crate::time::Timestamp;
@@ -58,15 +59,33 @@ pub struct DetectionState {
     pub last_run_at: Option<Timestamp>,
     /// What went wrong in the last run, in plain words.
     pub last_error: Option<String>,
+    /// When the first-day baseline ends; `None` for an install that was switched on long before there was one.
+    pub baseline_until: Option<Timestamp>,
+    /// What the last complete run held back.
+    pub held: HeldCounts,
 }
+
+impl DetectionState {
+    /// From when something merely unusual counts as new: the end of the first-day baseline, else the switch-on.
+    pub fn settled_at(&self) -> Timestamp {
+        self.baseline_until.map_or(self.switched_on_at, |until| until.max(self.switched_on_at))
+    }
+}
+
+/// How long after the first switch-on everything merely unusual is taken as what this machine normally has.
+pub const FIRST_DAY_MICROS: i64 = 86_400 * 1_000_000;
 
 pub trait DetectionStateRepository {
     fn detection_state(&self) -> Result<Option<DetectionState>, RepoError>;
 
-    /// Records that detection is on and returns when it was FIRST switched on (an earlier call wins).
+    /// Records that detection is on and returns when it was FIRST switched on (an earlier call wins). The first switch-on also
+    /// starts the first-day baseline (`FIRST_DAY_MICROS`).
     fn switch_on(&mut self, now: Timestamp) -> Result<Timestamp, RepoError>;
 
     fn record_run(&mut self, at: Timestamp, error: Option<&str>) -> Result<(), RepoError>;
+
+    /// Records what the last complete run held back. Does nothing before detection was switched on.
+    fn record_held(&mut self, held: HeldCounts) -> Result<(), RepoError>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -89,6 +108,9 @@ pub struct RunReport {
     pub reopened: u32,
     pub suppressed: u32,
     pub overflow: u32,
+    /// Open findings closed because what they are about is now held back.
+    pub resolved: u32,
+    pub held: HeldCounts,
     /// Detectors that failed, with why. A failed detector never stops the others.
     pub failed: Vec<(String, String)>,
 }
@@ -144,11 +166,17 @@ where
             FindingWrite::Insert(_) => report.inserted += 1,
             FindingWrite::Touch { .. } => report.touched += 1,
             FindingWrite::Reopen { .. } => report.reopened += 1,
+            FindingWrite::Resolve { .. } => report.resolved += 1,
         }
     }
     report.suppressed = reconciled.suppressed;
     report.overflow = reconciled.overflow;
+    report.held = reconciled.held;
     repo.apply_writes(&reconciled.writes)?;
+    // A detector that failed leaves the counts incomplete: the earlier ones are kept.
+    if report.failed.is_empty() {
+        repo.record_held(reconciled.held)?;
+    }
 
     let error = if report.failed.is_empty() {
         None

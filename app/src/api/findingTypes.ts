@@ -61,6 +61,11 @@ export interface DetectionView {
   lastRunMs: number | null;
   /** What went wrong in the last run, in plain words. */
   lastError: string | null;
+  /** When the first-day baseline ends (or ended); null for an install from before there was one. */
+  baselineUntilMs: number | null;
+  /** What the last complete run held back: unusual things of the first day, and Microsoft's own programs. */
+  heldFirstDay: number;
+  heldWindows: number;
 }
 
 /** What appeared in the last day, counted and not raised. */

@@ -111,6 +111,26 @@ pub struct Candidate {
     /// For usage rules: how much was measured (a percentage of the machine, bytes). "Raise the limit" stores it as the ceiling.
     pub level: Option<f64>,
     pub at: Timestamp,
+    /// Set when a rule found it and a quieting rule applies: it is counted and never raised, and an open finding about it closes.
+    pub held: Option<HeldBack>,
+}
+
+/// Why something a rule found is not raised (docs/ALERTS-PLAN.md, slice Q). Only ever set on something merely unusual.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldBack {
+    /// It appeared on the first day of detection, which is the baseline.
+    FirstDay,
+    /// It is a Microsoft program, judged by its signature, its certificate root and its folder.
+    WindowsComponent,
+    /// A new version of a product already here. Not counted: it only closes a finding raised before the file could be read.
+    Update,
+}
+
+/// How many things are being held back, by reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HeldCounts {
+    pub first_day: u32,
+    pub windows: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -173,6 +193,11 @@ pub enum FindingWrite {
         id: i64,
         at: Timestamp,
     },
+    /// An open finding about something that is now held back: it is resolved, not deleted.
+    Resolve {
+        id: i64,
+        at: Timestamp,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,6 +213,8 @@ pub struct Reconciled {
     pub suppressed: u32,
     /// New findings left out because of `max_new`.
     pub overflow: u32,
+    /// Candidates held back by a quieting rule.
+    pub held: HeldCounts,
 }
 
 fn count(value: usize) -> u32 {
@@ -215,6 +242,20 @@ pub fn reconcile(
             continue;
         }
         if !seen.insert(candidate.dedupe_key.clone()) {
+            continue;
+        }
+        if let Some(reason) = candidate.held {
+            match reason {
+                HeldBack::FirstDay => result.held.first_day += 1,
+                HeldBack::WindowsComponent => result.held.windows += 1,
+                HeldBack::Update => {}
+            }
+            // Only an open finding the user never decided about: what they chose, a reopening too, stays as they left it.
+            if let Some(found) = by_key.get(candidate.dedupe_key.as_str()) {
+                if found.status == FindingStatus::Open && found.decided_at.is_none() {
+                    result.writes.push(FindingWrite::Resolve { id: found.id, at: now });
+                }
+            }
             continue;
         }
         match by_key.get(candidate.dedupe_key.as_str()) {

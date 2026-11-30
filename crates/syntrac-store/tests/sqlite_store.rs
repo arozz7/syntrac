@@ -260,6 +260,11 @@ fn sqlite_store_satisfies_the_launcher_contract() {
 }
 
 #[test]
+fn sqlite_store_closes_findings_about_folded_session_names() {
+    syntrac_testkit::launcher_contract::session_fold_findings_contract(in_memory_store());
+}
+
+#[test]
 fn sqlite_store_satisfies_the_install_contract() {
     syntrac_testkit::install_contract::install_contract(in_memory_store);
 }

@@ -307,7 +307,7 @@ impl FakeLaunchSource {
         kinds: &'static [syntrac_core::LauncherKind],
         entries: Vec<syntrac_core::RawEntry>,
     ) -> Self {
-        Self::with_read(name, kinds, syntrac_core::SourceRead { entries, unreadable: 0 })
+        Self::with_read(name, kinds, syntrac_core::SourceRead { entries, unreadable: 0, ..Default::default() })
     }
 
     pub fn with_read(

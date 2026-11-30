@@ -67,6 +67,22 @@ pub struct SourceRead {
     pub entries: Vec<RawEntry>,
     /// Items the source could not read (a file it was not allowed to open). Counted, never an error.
     pub unreadable: u32,
+    /// The names of the per-user services among the entries, without the logon-session suffix Windows adds to them.
+    pub session_services: Vec<String>,
+}
+
+/// Windows runs a "per-user service" once per logon session, named after its template with `_` and the session's number in hex
+/// (`CDPUserSvc_5dec4`): a new name at every sign-in. This is the template's name, or `None` when the text has no such suffix.
+/// Only for services Windows itself marks as per-user: any other service may be named like this.
+pub fn session_base_name(name: &str) -> Option<&str> {
+    let (base, suffix) = name.rsplit_once('_')?;
+    let hex = !suffix.is_empty() && suffix.len() <= 16 && suffix.chars().all(|c| c.is_ascii_hexdigit());
+    (hex && !base.is_empty()).then_some(base)
+}
+
+/// Whether `location` is `base` as one logon session names it.
+pub fn is_session_of(location: &str, base: &str) -> bool {
+    session_base_name(location).is_some_and(|found| found.eq_ignore_ascii_case(base))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -122,6 +138,11 @@ pub trait LauncherRepository {
         completed: &[LauncherKind],
         at: Timestamp,
     ) -> Result<LauncherWrite, RepoError>;
+
+    /// Tidies up what was recorded under per-session service names before the names were folded. For each of `bases` recorded
+    /// at `at`: the earlier entries OF THE SAME PROGRAM named as a session of it (`is_session_of`) and not seen at `at` become
+    /// part of it (the earliest first seen is kept), and open findings about them are resolved. Returns how many were folded.
+    fn fold_session_services(&mut self, bases: &[String], at: Timestamp) -> Result<u32, RepoError>;
 
     /// Every entry seen starting the program at `path` (newest first); empty when none.
     fn launchers_of(&self, path: &str) -> Result<Vec<LauncherSeen>, RepoError>;
