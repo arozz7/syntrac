@@ -57,7 +57,7 @@ fn main() {
         cpu.as_secs_f64(),
         wall.as_secs_f64() * 1000.0 / (totals.inspected + totals.failed).max(1) as f64
     );
-    slowest.sort_by(|a, b| b.0.cmp(&a.0));
+    slowest.sort_by_key(|pass| std::cmp::Reverse(pass.0));
     if let Some((took, what)) = slowest.first() {
         println!("slowest pass: {:.1} s ({what})", took.as_secs_f64());
     }

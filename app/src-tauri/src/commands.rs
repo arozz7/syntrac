@@ -1,6 +1,10 @@
 //! Thin Tauri commands. All the logic is in `backend` / `views`; blocking work (SQLite, the pipe) runs off the UI
 //! thread.
 
+// An async command that borrows the managed state must return a `Result`. These cannot fail (errors travel inside the data), so
+// the error type is empty.
+#![allow(clippy::result_unit_err)]
+
 use std::sync::Arc;
 
 use serde::Serialize;
