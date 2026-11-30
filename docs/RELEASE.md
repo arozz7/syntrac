@@ -16,7 +16,8 @@ There is no hosted CI (it is billed per minute); everything is checked on the ma
 
 Releases so far: **v0.7.0** is the first with an installer. **v0.7.1** reads the database's schema quickly during an upgrade (`--db-schema`, in place of a
 full check that took minutes on a large database). **v0.8.0** quiets Findings on a new install and raises the database schema to 17, so an upgrade to it
-copies the data first (`docs/ALERTS-PLAN.md`, slice Q).
+copies the data first (`docs/ALERTS-PLAN.md`, slice Q). **v0.8.1** fixes two faults found on the first upgrade to v0.8.0 (per-user
+services raised as new, and findings that nothing closed); same schema. v0.8.0 was never published: v0.8.1 takes its place.
 
 ## Build it
 
