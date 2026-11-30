@@ -126,23 +126,39 @@ pub struct LauncherWrite {
     pub written: u32,
     /// Entries never seen before.
     pub new: u32,
+    /// Earlier per-session service entries folded into the service they belong to.
+    pub folded: u32,
 }
 
 pub trait LauncherRepository {
     /// Records the entries seen at `at` and marks every kind in `completed` as read completely at `at`: an entry of such a kind
     /// that is not among `rows` is, from now on, no longer current. Idempotent: only first and last seen are kept (MIN and MAX).
     /// A program the rollups have not met gets its row here, with the spelling first seen.
+    ///
+    /// In the same step it tidies up what was recorded under per-session service names before the names were folded. For each
+    /// of `session_services` recorded at `at`: the earlier entries OF THE SAME PROGRAM named as a session of it
+    /// (`is_session_of`) and not seen at `at` become part of it (the earliest first seen is kept), and open findings about them
+    /// are resolved.
+    ///
+    /// All or nothing: a reader never sees a service under its own name as new while its history still sits under the old
+    /// names, and a write that fails leaves no trace.
+    fn record_sweep(
+        &mut self,
+        rows: &[LauncherObservation],
+        completed: &[LauncherKind],
+        session_services: &[String],
+        at: Timestamp,
+    ) -> Result<LauncherWrite, RepoError>;
+
+    /// `record_sweep` with no per-user service names.
     fn record_launchers(
         &mut self,
         rows: &[LauncherObservation],
         completed: &[LauncherKind],
         at: Timestamp,
-    ) -> Result<LauncherWrite, RepoError>;
-
-    /// Tidies up what was recorded under per-session service names before the names were folded. For each of `bases` recorded
-    /// at `at`: the earlier entries OF THE SAME PROGRAM named as a session of it (`is_session_of`) and not seen at `at` become
-    /// part of it (the earliest first seen is kept), and open findings about them are resolved. Returns how many were folded.
-    fn fold_session_services(&mut self, bases: &[String], at: Timestamp) -> Result<u32, RepoError>;
+    ) -> Result<LauncherWrite, RepoError> {
+        self.record_sweep(rows, completed, &[], at)
+    }
 
     /// Every entry seen starting the program at `path` (newest first); empty when none.
     fn launchers_of(&self, path: &str) -> Result<Vec<LauncherSeen>, RepoError>;

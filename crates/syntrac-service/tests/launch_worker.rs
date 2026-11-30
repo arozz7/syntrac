@@ -96,20 +96,18 @@ struct Flaky {
 }
 
 impl LauncherRepository for Flaky {
-    fn record_launchers(
+    fn record_sweep(
         &mut self,
         rows: &[LauncherObservation],
         completed: &[LauncherKind],
+        session_services: &[String],
         at: Timestamp,
     ) -> Result<LauncherWrite, RepoError> {
         if self.failures_left > 0 {
             self.failures_left -= 1;
             return Err(RepoError::Backend("disk full".into()));
         }
-        self.inner.record_launchers(rows, completed, at)
-    }
-    fn fold_session_services(&mut self, bases: &[String], at: Timestamp) -> Result<u32, RepoError> {
-        self.inner.fold_session_services(bases, at)
+        self.inner.record_sweep(rows, completed, session_services, at)
     }
     fn launchers_of(&self, path: &str) -> Result<Vec<LauncherSeen>, RepoError> {
         self.inner.launchers_of(path)

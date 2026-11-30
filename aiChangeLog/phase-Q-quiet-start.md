@@ -37,3 +37,21 @@ start entries recorded on the first day that have since been removed or changed 
 - The pattern `script_helper_first_network_use` still counts from the switch-on; on a new machine with patterns switched on it can
   be noisy in the first day.
 - The lint step of `verify.ps1` fails on Rust 1.100 on code this slice did not touch.
+
+## 0.8.1: what the first real upgrade showed (2026-11-30)
+The installer upgrade of the laptop worked (copy, schema 16 -> 17, check, copy removed), and open findings went from 164 to 12.
+Then the first sweep's fold of per-user service names failed with "database is locked": it read before it wrote, which fails at once
+when another connection is writing. The sweep itself had already been recorded, so for ten minutes 24 services looked new, a
+detection run raised them, and once the fold succeeded nothing would close them.
+
+- `record_sweep` records and folds in one transaction that takes the write lock at its start (`launch_sweep.rs`: a lock test of
+  the fold failed on the 0.8.0 code, and a fold that fails now leaves nothing behind).
+- `start_entry_end.rs` and `Detector::ended`: open, undecided, merely unusual start entry findings that no longer say something
+  true are resolved. This also closes five older leftovers (four entries gone, one first-day driver service whose new file first
+  ran after the first day), which the user asked for.
+- No schema change (v17).
+- Rehearsal on a copy of the live database (temporary example, removed): 29 findings resolved, 8 left open, a second run changed
+  nothing. Left: six start entries added after the first day, one program, and one `new_account` finding caused by running the
+  service program by hand during the check.
+- Not done: other transactions that read before they write were not changed (a detection run under 0.7.1 failed the same way once;
+  it is retried at the next interval).

@@ -2,6 +2,8 @@
 //! expected, and write the result (docs/ALERTS-PLAN.md, F1). The detectors and the stores are ports, so the whole loop runs in
 //! memory with fakes.
 
+use std::collections::HashSet;
+
 use crate::clean_text::clean_text;
 use crate::findings::{
     reconcile, Candidate, Expectation, Finding, FindingStatus, FindingWrite, HeldCounts, NewExpectation,
@@ -14,6 +16,8 @@ const MAX_TITLE_CHARS: usize = 120;
 const MAX_TEXT_CHARS: usize = 300;
 const MAX_EVIDENCE_LINES: usize = 12;
 const MAX_KEY_CHARS: usize = 600;
+/// How many open findings (the most recently seen) a run asks the detectors about: a bound, far above a normal list.
+const MAX_OPEN_CHECKED: usize = 5_000;
 
 /// Where findings are kept.
 pub trait FindingRepository {
@@ -98,6 +102,12 @@ pub trait Detector {
 
     /// `since` is when detection was first switched on; "new" rules count only what was first seen after it.
     fn detect(&self, since: Timestamp, now: Timestamp) -> Result<Vec<Candidate>, DetectError>;
+
+    /// The ids among `open` (open findings the user never decided about) of those this detector raised that no longer say
+    /// something true, so the run closes them. Most rules report an event that stays true: none.
+    fn ended(&self, _open: &[Finding], _since: Timestamp) -> Result<Vec<i64>, DetectError> {
+        Ok(Vec::new())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -108,19 +118,24 @@ pub struct RunReport {
     pub reopened: u32,
     pub suppressed: u32,
     pub overflow: u32,
-    /// Open findings closed because what they are about is now held back.
+    /// Open findings closed because what they are about is now held back, or no longer true.
     pub resolved: u32,
     pub held: HeldCounts,
     /// Detectors that failed, with why. A failed detector never stops the others.
     pub failed: Vec<(String, String)>,
 }
 
+/// A subject or dedupe key as it is stored.
+pub(crate) fn clean_key(key: &str) -> Option<String> {
+    clean_text(key, MAX_KEY_CHARS)
+}
+
 /// A candidate with every text cleaned and capped; `None` when it has nothing to show or no usable key.
 pub fn clean_candidate(candidate: Candidate) -> Option<Candidate> {
     let title = clean_text(&candidate.title, MAX_TITLE_CHARS)?;
     let why = clean_text(&candidate.why, MAX_TEXT_CHARS)?;
-    let subject = clean_text(&candidate.subject, MAX_KEY_CHARS)?;
-    let dedupe_key = clean_text(&candidate.dedupe_key, MAX_KEY_CHARS)?;
+    let subject = clean_key(&candidate.subject)?;
+    let dedupe_key = clean_key(&candidate.dedupe_key)?;
     let subject_label = clean_text(&candidate.subject_label, MAX_TITLE_CHARS).unwrap_or_else(|| subject.clone());
     let evidence = candidate
         .evidence
@@ -133,6 +148,43 @@ pub fn clean_candidate(candidate: Candidate) -> Option<Candidate> {
 
 fn count(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+/// Adds a `Resolve` for every open, undecided finding a detector says has ended, unless this run already writes it (what was
+/// found again stays open). A detector that already failed is not asked.
+fn close_ended<R: FindingRepository>(
+    detectors: &[&dyn Detector],
+    repo: &R,
+    since: Timestamp,
+    now: Timestamp,
+    writes: &mut Vec<FindingWrite>,
+    report: &mut RunReport,
+) -> Result<(), RepoError> {
+    let mut open = repo.findings(Some(FindingStatus::Open), MAX_OPEN_CHECKED)?;
+    open.retain(|finding| finding.decided_at.is_none());
+    let mut written: HashSet<i64> = writes
+        .iter()
+        .filter_map(|write| match write {
+            FindingWrite::Insert(_) => None,
+            FindingWrite::Touch { id, .. } | FindingWrite::Reopen { id, .. } | FindingWrite::Resolve { id, .. } => {
+                Some(*id)
+            }
+        })
+        .collect();
+    for detector in detectors {
+        if report.failed.iter().any(|(name, _)| name == detector.name()) {
+            continue;
+        }
+        match detector.ended(&open, since) {
+            Ok(ids) => {
+                writes.extend(
+                    ids.into_iter().filter(|id| written.insert(*id)).map(|id| FindingWrite::Resolve { id, at: now }),
+                );
+            }
+            Err(error) => report.failed.push((detector.name().to_owned(), error.0)),
+        }
+    }
+    Ok(())
 }
 
 /// Runs every detector once and stores what they found. The first run switches detection on (the moment "new" counts from).
@@ -159,7 +211,8 @@ where
     let keys: Vec<String> = candidates.iter().map(|candidate| candidate.dedupe_key.clone()).collect();
     let existing = repo.findings_for_keys(&keys)?;
     let expectations = repo.expectations()?;
-    let reconciled = reconcile(candidates, &existing, &expectations, now, settings);
+    let mut reconciled = reconcile(candidates, &existing, &expectations, now, settings);
+    close_ended(detectors, repo, since, now, &mut reconciled.writes, &mut report)?;
 
     for write in &reconciled.writes {
         match write {

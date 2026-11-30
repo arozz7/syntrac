@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use rusqlite::{params, Transaction};
+use rusqlite::{params, Transaction, TransactionBehavior};
 use syntrac_core::rollup::executable_key;
 use syntrac_core::{
     is_session_of, Executable, LauncherKind, LauncherObservation, LauncherRepository, LauncherSeen, LauncherWrite,
@@ -58,8 +58,8 @@ struct SessionEntry {
     first_seen: i64,
 }
 
-/// The entries `fold_session_services` folds: named as a session of one of `bases`, not seen at `at`, and belonging to a
-/// program for which that base WAS recorded at `at`.
+/// The entries a sweep folds: named as a session of one of `bases`, not seen at `at`, and belonging to a program for which
+/// that base WAS recorded at `at`.
 fn session_entries(tx: &Transaction<'_>, bases: &[String], at: Timestamp) -> Result<Vec<SessionEntry>, RepoError> {
     let mut statement = tx
         .prepare(
@@ -91,7 +91,30 @@ fn session_entries(tx: &Transaction<'_>, bases: &[String], at: Timestamp) -> Res
     Ok(found.into_values().collect())
 }
 
-/// Every entry, optionally of one program, with the program's key and path; `current` is whether the entry was still there when
+/// Folds the entries recorded under a session's name into their service, and resolves open findings about them.
+fn fold_session_services(tx: &Transaction<'_>, bases: &[String], at: Timestamp) -> Result<u32, RepoError> {
+    let mut folded = 0;
+    for old in session_entries(tx, bases, at)? {
+        tx.execute(
+            "UPDATE executable_launchers SET first_seen = MIN(first_seen, ?4)
+             WHERE exe_id = ?1 AND location = ?2 AND last_seen = ?3 AND kind IN ('service_auto', 'service_other')",
+            params![old.exe_id, old.base, at.as_micros(), old.first_seen],
+        )
+        .map_err(backend)?;
+        tx.execute(
+            "DELETE FROM executable_launchers WHERE exe_id = ?1 AND kind = ?2 AND location = ?3",
+            params![old.exe_id, old.kind, old.location],
+        )
+        .map_err(backend)?;
+        let subject = format!("{}|{}|{}", old.exe_key, old.kind, old.location.to_lowercase());
+        tx.execute("UPDATE findings SET status = 'resolved' WHERE status = 'open' AND subject = ?1", [subject])
+            .map_err(backend)?;
+        folded += 1;
+    }
+    Ok(folded)
+}
+
+/// Every entry, optionally of one program,with the program's key and path; `current` is whether the entry was still there when
 /// its kind was last read completely.
 const ENTRIES: &str = "
     SELECT e.path_key, e.path, l.kind, l.location, l.detail, l.arguments, l.first_seen, l.last_seen,
@@ -130,13 +153,16 @@ fn read_launchers(store: &SqliteStore, only_key: Option<&str>) -> Result<Launche
 }
 
 impl LauncherRepository for SqliteStore {
-    fn record_launchers(
+    fn record_sweep(
         &mut self,
         rows: &[LauncherObservation],
         completed: &[LauncherKind],
+        session_services: &[String],
         at: Timestamp,
     ) -> Result<LauncherWrite, RepoError> {
-        let tx = self.conn.transaction().map_err(backend)?;
+        // Takes the write lock at the start, so it waits for another writer. A transaction that reads first and writes later
+        // fails at once ("database is locked") when someone else is writing.
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(backend)?;
         let mut ids = std::collections::HashMap::new();
         let mut write = LauncherWrite::default();
         for row in rows {
@@ -151,32 +177,9 @@ impl LauncherRepository for SqliteStore {
             )
             .map_err(backend)?;
         }
+        write.folded = fold_session_services(&tx, session_services, at)?;
         tx.commit().map_err(backend)?;
         Ok(write)
-    }
-
-    fn fold_session_services(&mut self, bases: &[String], at: Timestamp) -> Result<u32, RepoError> {
-        let tx = self.conn.transaction().map_err(backend)?;
-        let mut folded = 0;
-        for old in session_entries(&tx, bases, at)? {
-            tx.execute(
-                "UPDATE executable_launchers SET first_seen = MIN(first_seen, ?4)
-                 WHERE exe_id = ?1 AND location = ?2 AND last_seen = ?3 AND kind IN ('service_auto', 'service_other')",
-                params![old.exe_id, old.base, at.as_micros(), old.first_seen],
-            )
-            .map_err(backend)?;
-            tx.execute(
-                "DELETE FROM executable_launchers WHERE exe_id = ?1 AND kind = ?2 AND location = ?3",
-                params![old.exe_id, old.kind, old.location],
-            )
-            .map_err(backend)?;
-            let subject = format!("{}|{}|{}", old.exe_key, old.kind, old.location.to_lowercase());
-            tx.execute("UPDATE findings SET status = 'resolved' WHERE status = 'open' AND subject = ?1", [subject])
-                .map_err(backend)?;
-            folded += 1;
-        }
-        tx.commit().map_err(backend)?;
-        Ok(folded)
     }
 
     fn launchers_of(&self, path: &str) -> Result<Vec<LauncherSeen>, RepoError> {

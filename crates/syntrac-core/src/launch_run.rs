@@ -113,12 +113,10 @@ pub fn sweep_launchers<R: LauncherRepository>(
     report.recorded = u32::try_from(rows.len()).unwrap_or(u32::MAX);
     completed.sort();
     completed.dedup();
-    let write = repo.record_launchers(&rows, &completed, now)?;
+    session_services.sort();
+    session_services.dedup();
+    let write = repo.record_sweep(&rows, &completed, &session_services, now)?;
     report.new = write.new;
-    if !session_services.is_empty() {
-        session_services.sort();
-        session_services.dedup();
-        report.folded = repo.fold_session_services(&session_services, now)?;
-    }
+    report.folded = write.folded;
     Ok(report)
 }

@@ -2,7 +2,7 @@
 //! these, so the two cannot drift apart. The last tests run whole detection runs through the repositories.
 
 use syntrac_core::findings::{
-    apply_decision, Candidate, Decision, ExpectationScope, FindingStatus, FindingWrite, HeldBack, HeldCounts,
+    apply_decision, Candidate, Decision, ExpectationScope, Finding, FindingStatus, FindingWrite, HeldBack, HeldCounts,
     NewExpectation, ReconcileSettings, Tier,
 };
 use syntrac_core::{
@@ -28,6 +28,8 @@ pub fn findings_contract<R: FindingsSubject>(make: impl Fn() -> R) {
     one_detector_failing_does_not_stop_the_others_and_is_recorded(make());
     the_first_switch_on_starts_a_first_day_and_what_was_held_back_is_remembered(make());
     a_run_closes_an_open_finding_that_is_now_held_back_and_counts_it(make());
+    a_run_closes_what_has_ended_but_only_what_the_user_never_decided_about(make());
+    what_is_found_again_in_the_same_run_is_not_closed_as_ended(make());
 }
 
 fn the_first_switch_on_starts_a_first_day_and_what_was_held_back_is_remembered<R: FindingsSubject>(mut repo: R) {
@@ -59,6 +61,32 @@ fn a_run_closes_an_open_finding_that_is_now_held_back_and_counts_it<R: FindingsS
     // A run with a failed detector keeps the earlier counts: its own are incomplete.
     run_detection(&[&Broken], &mut repo, at(2000), &SETTINGS).unwrap();
     assert_eq!(repo.detection_state().unwrap().unwrap().held.windows, 1);
+}
+
+fn a_run_closes_what_has_ended_but_only_what_the_user_never_decided_about<R: FindingsSubject>(mut repo: R) {
+    let untouched = insert(&mut repo, "a.exe", Tier::Unusual, 100);
+    let reopened = insert(&mut repo, "b.exe", Tier::Unusual, 100);
+    let concern = insert(&mut repo, "c.exe", Tier::Unusual, 100);
+    repo.set_status(reopened, FindingStatus::Open, at(200), None).unwrap();
+    repo.set_status(concern, FindingStatus::NotExpected, at(200), None).unwrap();
+
+    let report = run_detection(&[&EndsEverything], &mut repo, at(1000), &SETTINGS).unwrap();
+
+    assert_eq!((report.resolved, report.inserted, report.failed.len()), (1, 0, 0));
+    let status = |id| repo.finding(id).unwrap().unwrap().status;
+    assert_eq!(status(untouched), FindingStatus::Resolved);
+    assert_eq!(status(reopened), FindingStatus::Open);
+    assert_eq!(status(concern), FindingStatus::NotExpected);
+}
+
+fn what_is_found_again_in_the_same_run_is_not_closed_as_ended<R: FindingsSubject>(mut repo: R) {
+    let id = insert(&mut repo, "a.exe", Tier::Unusual, 100);
+    let finds = Fixed(vec![candidate("a.exe", Tier::Unusual, 0)]);
+
+    let report = run_detection(&[&finds, &EndsEverything], &mut repo, at(1000), &SETTINGS).unwrap();
+
+    assert_eq!((report.touched, report.resolved), (1, 0));
+    assert_eq!(repo.finding(id).unwrap().unwrap().status, FindingStatus::Open);
 }
 
 pub fn at(micros: i64) -> Timestamp {
@@ -263,6 +291,20 @@ impl Detector for Broken {
     }
     fn detect(&self, _since: Timestamp, _now: Timestamp) -> Result<Vec<Candidate>, DetectError> {
         Err(DetectError("it could not read its data".into()))
+    }
+}
+
+/// A detector that finds nothing and says that everything it is asked about has ended.
+struct EndsEverything;
+impl Detector for EndsEverything {
+    fn name(&self) -> &'static str {
+        "ends everything"
+    }
+    fn detect(&self, _since: Timestamp, _now: Timestamp) -> Result<Vec<Candidate>, DetectError> {
+        Ok(Vec::new())
+    }
+    fn ended(&self, open: &[Finding], _since: Timestamp) -> Result<Vec<i64>, DetectError> {
+        Ok(open.iter().map(|finding| finding.id).collect())
     }
 }
 

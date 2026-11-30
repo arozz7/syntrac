@@ -7,6 +7,7 @@ use syntrac_core::findings::{
 };
 use syntrac_core::identity_run::is_due;
 use syntrac_core::new_things::{new_thing_candidates, NewThingsFacts, MAX_NEW_PER_RULE};
+use syntrac_core::start_entry_end::ended_start_entries;
 use syntrac_core::{
     is_session_of, session_base_name, AccountKind, AccountSeen, Executable, ExecutableContext, FileFacts,
     IdentityEntry, IdentityFailure, IdentityRecord, IdentitySettings, InspectErrorKind, LauncherKind, LauncherSeen,
@@ -91,8 +92,8 @@ impl World {
         Self { entries, ..Self::default() }
     }
 
-    fn run_at(&self, now: i64) -> Vec<Candidate> {
-        new_thing_candidates(&NewThingsFacts {
+    fn facts(&self, now: i64) -> NewThingsFacts<'_> {
+        NewThingsFacts {
             since: at(ON),
             settled: at(SETTLED),
             now: at(now),
@@ -102,7 +103,15 @@ impl World {
             launchers: &self.launchers,
             contexts: &self.contexts,
             changes: &[],
-        })
+        }
+    }
+
+    fn run_at(&self, now: i64) -> Vec<Candidate> {
+        new_thing_candidates(&self.facts(now))
+    }
+
+    fn ended(&self, open: &[Finding]) -> Vec<i64> {
+        ended_start_entries(&self.facts(NOW), open)
     }
 
     fn run(&self) -> Vec<Candidate> {
@@ -428,4 +437,94 @@ fn a_finding_the_user_reopened_stays_open_even_when_it_would_be_held_back() {
     let result = reconcile(vec![held("mine")], &[reopened], &[], at(NOW), &ReconcileSettings { max_new: 10 });
 
     assert!(result.writes.is_empty());
+}
+
+// ---- start entry findings that no longer say something true
+
+const ENTRY: &str = r"HKCU\Run\x";
+
+/// An open finding about the ENTRY of the program at `path`.
+fn about_entry(id: i64, path: &str, kind: LauncherKind, tier: Tier) -> Finding {
+    let subject = format!("{}|{}|{}", path.to_lowercase(), kind.as_str(), ENTRY.to_lowercase());
+    Finding { kind: "new_start_entry".into(), subject, tier, ..stored(id, "start", FindingStatus::Open) }
+}
+
+/// A program seen running at `program_seen`, with one start entry first seen at `entry_seen`.
+fn with_entry(path: &str, facts: FileFacts, program_seen: i64, kind: LauncherKind, entry_seen: i64) -> World {
+    let mut world = World::of(vec![entry(path, program_seen, Some(facts))]);
+    let mut seen = start_entry(ENTRY, entry_seen);
+    seen.kind = kind;
+    world.launchers = vec![(world.entries[0].exe.clone(), vec![seen])];
+    world
+}
+
+fn vendor() -> FileFacts {
+    signed("Vendor", Some(false))
+}
+
+#[test]
+fn a_finding_about_an_entry_that_was_there_at_switch_on_ends() {
+    let world = with_entry(VENDOR, vendor(), ON - 10, LauncherKind::ServiceAuto, ON - 1);
+
+    let ended = world.ended(&[about_entry(7, VENDOR, LauncherKind::ServiceAuto, Tier::Unusual)]);
+
+    assert_eq!(ended, vec![7]);
+}
+
+#[test]
+fn a_finding_about_an_entry_that_is_gone_ends() {
+    let mut world = with_entry(VENDOR, vendor(), ON - 10, LauncherKind::Task, SETTLED + 5);
+    let open = [about_entry(7, VENDOR, LauncherKind::Task, Tier::Unusual)];
+    assert!(world.ended(&open).is_empty(), "still there, and it is news");
+
+    world.launchers[0].1[0].current = false;
+
+    assert_eq!(world.ended(&open), vec![7]);
+}
+
+#[test]
+fn a_first_day_entry_ends_even_when_its_program_first_ran_after_the_first_day() {
+    // A driver update: the service points at the new file on day one, and the file first runs the day after.
+    let world = with_entry(VENDOR, vendor(), SETTLED + 5, LauncherKind::ServiceAuto, ON + 6);
+
+    assert_eq!(world.ended(&[about_entry(7, VENDOR, LauncherKind::ServiceAuto, Tier::Unusual)]), vec![7]);
+}
+
+#[test]
+fn an_entry_added_after_the_first_day_keeps_its_finding_while_it_is_there() {
+    for program_seen in [ON - 10, SETTLED + 6] {
+        let world = with_entry(VENDOR, vendor(), program_seen, LauncherKind::Task, SETTLED + 5);
+
+        assert!(world.ended(&[about_entry(7, VENDOR, LauncherKind::Task, Tier::Unusual)]).is_empty());
+    }
+}
+
+#[test]
+fn nothing_suspicious_ends_by_itself() {
+    // Raised as suspicious, and the entry is gone: removing itself is no reason to be forgotten.
+    let mut gone = with_entry(DOWNLOADS, unsigned(), ON - 10, LauncherKind::Task, SETTLED + 5);
+    gone.launchers[0].1[0].current = false;
+    assert!(gone.ended(&[about_entry(7, DOWNLOADS, LauncherKind::Task, Tier::Suspicious)]).is_empty());
+
+    // Raised as merely unusual on day one, but the file as read now deserves a look.
+    let changed = with_entry(DOWNLOADS, unsigned(), SETTLED + 6, LauncherKind::Task, ON + 6);
+    assert!(changed.ended(&[about_entry(7, DOWNLOADS, LauncherKind::Task, Tier::Unusual)]).is_empty());
+}
+
+#[test]
+fn a_run_once_entry_that_ran_and_went_keeps_its_finding() {
+    let mut world = with_entry(VENDOR, vendor(), ON - 10, LauncherKind::RunOnce, SETTLED + 5);
+    world.launchers[0].1[0].current = false;
+
+    assert!(world.ended(&[about_entry(7, VENDOR, LauncherKind::RunOnce, Tier::Unusual)]).is_empty());
+}
+
+#[test]
+fn only_start_entry_findings_about_a_recorded_entry_are_judged() {
+    let world = with_entry(VENDOR, vendor(), ON - 10, LauncherKind::Task, ON - 1);
+    let other_kind =
+        Finding { kind: "new_account".into(), ..about_entry(7, VENDOR, LauncherKind::Task, Tier::Unusual) };
+    let unrecorded = about_entry(8, WINDOWS_TOOL, LauncherKind::Task, Tier::Unusual);
+
+    assert!(world.ended(&[other_kind, unrecorded]).is_empty(), "no record of it: nothing is known to have ended");
 }

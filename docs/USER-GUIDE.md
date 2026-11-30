@@ -184,6 +184,11 @@ A new program is judged once its file has been read (it waits at most an hour; a
 Windows gives per-user services a new name at every sign-in (`CDPUserSvc_5dec4`); SYNTRAC records them under the service's own name.
 An open finding that one of these rules now covers moves to **Resolved**. One you reopen stays open.
 
+**Findings that close by themselves.** An *unusual* new start entry finding also moves to **Resolved** when the entry has gone from the
+machine, when it turns out to have been there at the switch-on, or when it dates from the first day. If a removed entry comes back,
+the finding opens again. These stay open until you decide: anything *suspicious*, a RunOnce entry that has gone (it goes by
+running), and any finding you have already decided about.
+
 **Your decisions** (buttons under each finding):
 
 - **Expected this time:** it is fine now; if it comes back it is raised again.

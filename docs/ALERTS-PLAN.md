@@ -174,6 +174,14 @@ seen the machine, Windows renames per-user services at each sign-in, and program
 - **Never silent:** held candidates are counted (stored with the detection state, shown on the Findings screen), and an open finding
   that is now held back is resolved, unless the user ever decided about it.
 
+**Follow-up in 0.8.1 (2026-11-30), found on the first real upgrade.**
+- A sweep of the start entries records and folds per-user service names in ONE transaction that takes the write lock at its start.
+  In 0.8.0 the fold was a second step; it failed with "database is locked" while another worker was writing, and a detection run
+  in between raised 24 services as new that nothing would then close.
+- **Ended start entry findings close** (`start_entry_end.rs`): an open, merely unusual `new_start_entry` finding the user never
+  decided about is resolved when its entry was there at switch-on, dates from the first day, or is gone. Suspicious findings and
+  gone RunOnce entries stay open.
+
 ## Backtest before anything is switched on (applies to F2, F3, F4 and F5)
 `crates/syntrac-store/examples/rehearse_detect.rs`: on a COPY of the real database, replays the last 30 days hour by hour through the same pure rules and prints how many findings each rule would have raised, the noisiest programs, and a sample of the sentences. Thresholds are tuned from this before the detect worker is enabled by default (`detect_enabled = false` until the user has read the backtest).
 
@@ -201,3 +209,4 @@ S1 (small) -> N1, N2 (small each) -> F1 (largest: schema, ports, pipe, tab) -> F
 10. Slice T (tray helper): T1 approved 2026-11-20 with the official `tauri-plugin-single-instance`; built the same day (`aiChangeLog/phase-T1.md`). T2 (start with Windows, off until switched on) follows after the user has used T1.
 11. Slice T2 (start with Windows) built 2026-11-20 after the user had tried T1 (`aiChangeLog/phase-T2.md`): a tray menu check mark, off until switched on, one value in the user's own Run key that starts the program with `--tray` (no window). The alerts plan, with slices S, N, F, G, L and T, is now complete.
 12. Slice Q (quiet start) approved 2026-11-29: all four changes, with a 24-hour first-day baseline. This amends decision 4 / D1 ("no silent wait"): the wait is not silent, because what it holds back is counted and its programs are listed in the review.
+13. Closing ended start entry findings approved 2026-11-30 (the fix for the findings left by the first upgrade, and the five older leftovers).

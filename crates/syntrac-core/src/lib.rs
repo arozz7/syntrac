@@ -49,6 +49,7 @@ pub mod server_launch;
 pub mod server_manager;
 pub mod silence;
 pub mod spawns;
+pub mod start_entry_end;
 pub mod storage_guard;
 pub mod task_xml;
 pub mod time;

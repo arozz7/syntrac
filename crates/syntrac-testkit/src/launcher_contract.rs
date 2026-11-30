@@ -32,16 +32,13 @@ fn earlier_session_names_of_a_per_user_service_are_folded_into_it<R: LauncherRep
     )
     .unwrap();
     // The next session: recorded under the service's own name. A service that merely looks like a session is still running.
-    repo.record_launchers(
-        &[service(host, auto, "UserSvc"), service(host, auto, "UserSvc_beef"), service(other, auto, "UserSvc_abc")],
-        &kinds,
-        at(20),
-    )
-    .unwrap();
+    let next =
+        [service(host, auto, "UserSvc"), service(host, auto, "UserSvc_beef"), service(other, auto, "UserSvc_abc")];
+    let bases = ["UserSvc".to_owned()];
 
-    let folded = repo.fold_session_services(&["UserSvc".to_owned()], at(20)).unwrap();
+    let write = repo.record_sweep(&next, &kinds, &bases, at(20)).unwrap();
 
-    assert_eq!(folded, 1);
+    assert_eq!(write.folded, 1);
     let mut seen: Vec<(String, Timestamp)> =
         repo.launchers_of(host).unwrap().into_iter().map(|s| (s.location, s.first_seen)).collect();
     seen.sort();
@@ -54,7 +51,7 @@ fn earlier_session_names_of_a_per_user_service_are_folded_into_it<R: LauncherRep
         ]
     );
     assert_eq!(repo.launchers_of(other).unwrap().len(), 1, "another program's entry is never folded");
-    assert_eq!(repo.fold_session_services(&["UserSvc".to_owned()], at(20)).unwrap(), 0, "nothing left to fold");
+    assert_eq!(repo.record_sweep(&next, &kinds, &bases, at(20)).unwrap().folded, 0, "nothing left to fold");
 }
 
 const APP: &str = r"C:\Apps\App.exe";
@@ -203,9 +200,9 @@ pub fn session_fold_findings_contract<R: LauncherRepository + FindingRepository>
         })
     };
     repo.apply_writes(&[raised(&subject, "new_start_entry"), raised("another|subject", "new_start_entry")]).unwrap();
-    repo.record_launchers(&[entry(host, kind, "UserSvc", "automatic", "")], &[kind], at(20)).unwrap();
 
-    repo.fold_session_services(&["UserSvc".to_owned()], at(20)).unwrap();
+    let next = [entry(host, kind, "UserSvc", "automatic", "")];
+    repo.record_sweep(&next, &[kind], &["UserSvc".to_owned()], at(20)).unwrap();
 
     let status = |wanted: &str| repo.findings(None, 10).unwrap().into_iter().find(|f| f.subject == wanted).unwrap();
     assert_eq!(status(&subject).status, FindingStatus::Resolved);

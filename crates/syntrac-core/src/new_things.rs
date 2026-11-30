@@ -13,6 +13,8 @@
 //! A tier is `unusual` unless the evidence matches a pattern worth a closer look (a file changed after signing, an unsigned program
 //! in a folder any user can write, a look-alike of a known program, a changed signer): then it is `suspicious`. Never a verdict.
 //!
+//! A merely unusual start entry finding closes again when it no longer says something true (`start_entry_end`).
+//!
 //! Something merely unusual is HELD BACK (counted, not raised; slice Q) when it appeared on the first day of detection, which is
 //! the baseline, and a new program also when it is Microsoft's own by evidence (`windows_component`). What is suspicious is never
 //! held back. A new program is not judged until its file has been read, for at most `SIGNATURE_WAIT_MICROS`.
@@ -22,15 +24,19 @@ use std::collections::HashSet;
 use crate::exe_context::{AccountKind, ContextRepository, ExecutableContext};
 use crate::exe_identity::{FileFacts, IdentityEntry, IdentityRepository, SignatureStatus};
 use crate::exe_location::{classify_location, product_key, LocationClass};
-use crate::findings::{Candidate, HeldBack, Tier};
+use crate::findings::{Candidate, Finding, HeldBack, Tier};
 use crate::findings_run::{DetectError, DetectionStateRepository, Detector};
 use crate::folder_protection::system_drive;
 use crate::known::{KnownIndex, KnownProduct, KnownProductRepository, Standing};
 use crate::launchers::{LauncherKind, LauncherRepository, LauncherSeen};
 use crate::ports::RepoError;
 use crate::rollup::Executable;
+use crate::start_entry_end::ended_start_entries;
 use crate::time::Timestamp;
 use crate::windows_component::{awaits_root_check, is_windows_component};
+
+/// The kind of a finding about a new start entry.
+pub(crate) const NEW_START_ENTRY: &str = "new_start_entry";
 
 /// At most this many findings of one rule per run; the most serious stay. What is held back is not limited.
 pub const MAX_NEW_PER_RULE: usize = 100;
@@ -277,6 +283,11 @@ fn new_programs(facts: &NewThingsFacts<'_>) -> Vec<Candidate> {
 
 // ---- new start entry
 
+/// What a start entry finding is about: this program, started by this kind of entry at this place.
+pub(crate) fn start_entry_subject(exe: &Executable, entry: &LauncherSeen) -> String {
+    format!("{}|{}|{}", exe.key, entry.kind.as_str(), entry.location.to_lowercase())
+}
+
 fn new_start_entries(facts: &NewThingsFacts<'_>) -> Vec<Candidate> {
     let by_key: std::collections::HashMap<&str, &IdentityEntry> =
         facts.entries.iter().map(|e| (e.exe.key.as_str(), e)).collect();
@@ -319,18 +330,18 @@ fn new_start_entries(facts: &NewThingsFacts<'_>) -> Vec<Candidate> {
             }
             evidence.push(format!("Location of the program: {}", location_label(class)));
             evidence.push(signature_line(file));
-            let subject = format!("{}|{}|{}", exe.key, entry.kind.as_str(), entry.location.to_lowercase());
+            let subject = start_entry_subject(exe, entry);
             let name = file_name(&exe.path);
             found.push(Candidate {
                 held,
-                kind: "new_start_entry".into(),
+                kind: NEW_START_ENTRY.into(),
                 subject: subject.clone(),
                 subject_label: name.clone(),
                 tier: if reasons.is_empty() { Tier::Unusual } else { Tier::Suspicious },
                 title: format!("New start entry for {name}"),
                 why: sentence(&lead, &reasons),
                 evidence,
-                dedupe_key: format!("new_start_entry:{subject}"),
+                dedupe_key: format!("{NEW_START_ENTRY}:{subject}"),
                 level: None,
                 at: facts.now,
             });
@@ -487,6 +498,14 @@ impl<R> NewThingsDetector<R> {
     }
 }
 
+impl<R: DetectionStateRepository> NewThingsDetector<R> {
+    /// The end of the first-day baseline, else the switch-on.
+    fn settled(&self, since: Timestamp) -> Result<Timestamp, DetectError> {
+        let state = self.repo.detection_state().map_err(failed("when detection was switched on"))?;
+        Ok(state.map_or(since, |state| state.settled_at().max(since)))
+    }
+}
+
 impl<R> Detector for NewThingsDetector<R>
 where
     R: IdentityRepository
@@ -501,8 +520,7 @@ where
     }
 
     fn detect(&self, since: Timestamp, now: Timestamp) -> Result<Vec<Candidate>, DetectError> {
-        let state = self.repo.detection_state().map_err(failed("when detection was switched on"))?;
-        let settled = state.map_or(since, |state| state.settled_at().max(since));
+        let settled = self.settled(since)?;
         let drive = system_drive();
         let entries = self.repo.identity_entries().map_err(failed("the programs"))?;
         let known = self.repo.known_products().map_err(failed("the known programs"))?;
@@ -520,5 +538,28 @@ where
             contexts: &contexts,
             changes: &changes,
         }))
+    }
+
+    fn ended(&self, open: &[Finding], since: Timestamp) -> Result<Vec<i64>, DetectError> {
+        if !open.iter().any(|finding| finding.kind == NEW_START_ENTRY) {
+            return Ok(Vec::new());
+        }
+        let settled = self.settled(since)?;
+        let entries = self.repo.identity_entries().map_err(failed("the programs"))?;
+        let launchers = self.repo.all_launchers().map_err(failed("the start entries"))?;
+        let drive = system_drive();
+        let facts = NewThingsFacts {
+            since,
+            settled,
+            // Whether an entry has ended does not depend on the time of the run.
+            now: since,
+            system_drive: &drive,
+            known: &[],
+            entries: &entries,
+            launchers: &launchers,
+            contexts: &[],
+            changes: &[],
+        };
+        Ok(ended_start_entries(&facts, open))
     }
 }

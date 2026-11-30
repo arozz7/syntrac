@@ -49,10 +49,11 @@ fn newest_first(list: &mut [LauncherSeen]) {
 }
 
 impl LauncherRepository for InMemoryRepository {
-    fn record_launchers(
+    fn record_sweep(
         &mut self,
         rows: &[LauncherObservation],
         completed: &[LauncherKind],
+        session_services: &[String],
         at: Timestamp,
     ) -> Result<LauncherWrite, RepoError> {
         let mut write = LauncherWrite::default();
@@ -85,10 +86,41 @@ impl LauncherRepository for InMemoryRepository {
             let moved = self.launchers.sweeps.get(kind).map_or(at, |before| (*before).max(at));
             self.launchers.sweeps.insert(*kind, moved);
         }
+        write.folded = self.fold_session_services(session_services, at);
         Ok(write)
     }
 
-    fn fold_session_services(&mut self, bases: &[String], at: Timestamp) -> Result<u32, RepoError> {
+    fn launchers_of(&self, path: &str) -> Result<Vec<LauncherSeen>, RepoError> {
+        let Some(wanted) = executable_key(path) else { return Ok(Vec::new()) };
+        let mut list: Vec<LauncherSeen> = self
+            .launchers
+            .entries
+            .iter()
+            .filter(|((key, _, _), _)| *key == wanted)
+            .map(|((_, kind, location), entry)| self.launchers.seen(*kind, location, entry))
+            .collect();
+        newest_first(&mut list);
+        Ok(list)
+    }
+
+    fn all_launchers(&self) -> Result<Vec<(Executable, Vec<LauncherSeen>)>, RepoError> {
+        let mut by_key: BTreeMap<&String, Vec<LauncherSeen>> = BTreeMap::new();
+        for ((key, kind, location), entry) in &self.launchers.entries {
+            by_key.entry(key).or_default().push(self.launchers.seen(*kind, location, entry));
+        }
+        Ok(by_key
+            .into_iter()
+            .map(|(key, mut list)| {
+                newest_first(&mut list);
+                let path = self.rollups.paths.get(key).cloned().unwrap_or_else(|| key.clone());
+                (Executable { key: key.clone(), path }, list)
+            })
+            .collect())
+    }
+}
+
+impl InMemoryRepository {
+    fn fold_session_services(&mut self, bases: &[String], at: Timestamp) -> u32 {
         let service = |kind: LauncherKind| matches!(kind, LauncherKind::ServiceAuto | LauncherKind::ServiceOther);
         let entries = &self.launchers.entries;
         // (the old entry, the entry of its base recorded now)
@@ -121,34 +153,6 @@ impl LauncherRepository for InMemoryRepository {
             self.resolve_open_findings_about(&format!("{program}|{}|{}", kind.as_str(), location.to_lowercase()));
             folded += 1;
         }
-        Ok(folded)
-    }
-
-    fn launchers_of(&self, path: &str) -> Result<Vec<LauncherSeen>, RepoError> {
-        let Some(wanted) = executable_key(path) else { return Ok(Vec::new()) };
-        let mut list: Vec<LauncherSeen> = self
-            .launchers
-            .entries
-            .iter()
-            .filter(|((key, _, _), _)| *key == wanted)
-            .map(|((_, kind, location), entry)| self.launchers.seen(*kind, location, entry))
-            .collect();
-        newest_first(&mut list);
-        Ok(list)
-    }
-
-    fn all_launchers(&self) -> Result<Vec<(Executable, Vec<LauncherSeen>)>, RepoError> {
-        let mut by_key: BTreeMap<&String, Vec<LauncherSeen>> = BTreeMap::new();
-        for ((key, kind, location), entry) in &self.launchers.entries {
-            by_key.entry(key).or_default().push(self.launchers.seen(*kind, location, entry));
-        }
-        Ok(by_key
-            .into_iter()
-            .map(|(key, mut list)| {
-                newest_first(&mut list);
-                let path = self.rollups.paths.get(key).cloned().unwrap_or_else(|| key.clone());
-                (Executable { key: key.clone(), path }, list)
-            })
-            .collect())
+        folded
     }
 }
