@@ -12,7 +12,7 @@ you press its button: *Download owner data* fetches a single public-domain file 
 addresses, and sends none of your addresses. It can be switched off for good with `owner_data_allowed = false`.
 
 <p align="center">
-  <img src="docs/images/overview.png" alt="The Overview: system chart with CPU, memory and GPU, and who is using the CPU and the GPU" width="900">
+  <img src="docs/images/overview.png" alt="The Overview: system chart with CPU, memory and GPU, and who is using the CPU and the memory" width="900">
 </p>
 
 <sub>Every screenshot here is made from an invented machine (fictional programs, makers and addresses), not from real data; see
@@ -64,6 +64,10 @@ model server that gives a canned answer. Requirements: Windows 11, Rust (MSVC), 
   <tr>
     <td width="50%"><img src="docs/images/history-connection-map.png" alt="History: the connection map, which programs talked to which networks"><br><sub><b>History, Connection map.</b> Which programs talked to which networks, as bands as wide as the traffic.</sub></td>
     <td width="50%"><img src="docs/images/history-process-tree.png" alt="History: the process tree, who started whom"><br><sub><b>History, Process tree.</b> Who started whom over the last day to two weeks, with the command line and who made each program.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/activity.png" alt="Activity: the three busiest programs for CPU, memory, GPU and network, right now and over the last 15 minutes"><br><sub><b>Activity.</b> The three busiest programs for CPU, memory, GPU and network: the last minute next to the range you pick.</sub></td>
+    <td width="50%"></td>
   </tr>
 </table>
 
@@ -156,7 +160,7 @@ Windows ETW (processes, network, DNS) + performance counters (CPU, memory, GPU)
         |  named pipe: status and the few write requests (decide a finding, mark a program known)
         v
   syntrac-app  (your account, read-only on the database)
-   Overview, Processes, Connections, Findings, History  +  tray icon, toasts
+   Overview, Activity, Processes, Connections, Findings, History  +  tray icon, toasts
         |  optional, off by default: only when you press Investigate or Start
         v
   a model server on 127.0.0.1 (yours: LM Studio, llama-server, ...)  ->  answers kept in a small file next to the settings
@@ -169,7 +173,7 @@ tests run against an in-memory store and the SQLite store, so they cannot drift 
 
 Built: collection (ETW, snapshots, metrics, GPU), storage with rollups and a storage guard, program identity and
 how programs start, the network and owner views, findings (new things, usage, known patterns), live and historical GPU views, the tray
-icon with toasts and start with Windows, and the demo. An optional, off-by-default **AI help** is built: an Investigate button that asks a model server on this machine (which it can start for you, on a button), remembers the answers, and can prepare a reduced text to copy for an outside assistant. Also built: a History process tree, a connection map and a question box for the AI help. An installer can be built (unsigned; [docs/RELEASE.md](docs/RELEASE.md)) and passes its automated test in a clean Windows (Windows Sandbox); it has not been released or tried on a real machine yet. [docs/PLAN.md](docs/PLAN.md) has the full plan.
+icon with toasts and start with Windows, and the demo. An optional, off-by-default **AI help** is built: an Investigate button that asks a model server on this machine (which it can start for you, on a button), remembers the answers, and can prepare a reduced text to copy for an outside assistant. Also built: a History process tree, a connection map and a question box for the AI help. An **Activity** page shows the busiest programs per metric, right now against a range, and the Overview says who holds the memory. An installer (unsigned, so Windows SmartScreen will warn; [docs/RELEASE.md](docs/RELEASE.md)) is published with each [release](https://github.com/arozz7/syntrac/releases); it passes its automated test in a clean Windows (Windows Sandbox) and has upgraded a real machine. [docs/PLAN.md](docs/PLAN.md) has the full plan.
 
 ## Development
 

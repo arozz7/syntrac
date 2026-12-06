@@ -87,7 +87,9 @@ function Save-DemoScreenshots([int]$Port, [string]$OutputFolder) {
     # No page scrollbar in the pictures.
     Invoke-PageScript $socket "(() => { const s = document.createElement('style'); s.textContent = '::-webkit-scrollbar { display: none; }'; document.head.appendChild(s); return 'ok'; })()" | Out-Null
     Click-DemoButton $socket 'Overview'
-    Save-DemoShot $socket $OutputFolder 'overview' 1000
+    Save-DemoShot $socket $OutputFolder 'overview' 1250
+    Click-DemoButton $socket 'Activity' -Exact
+    Save-DemoShot $socket $OutputFolder 'activity' 1300
     Click-DemoButton $socket 'Findings'
     Save-DemoShot $socket $OutputFolder 'findings' 1100
     Click-DemoButton $socket 'Processes'
