@@ -9,7 +9,7 @@ use std::net::IpAddr;
 use rusqlite::{params, params_from_iter, Row, Transaction};
 use syntrac_core::{
     Destination, EventEnvelope, EventPayload, EventQuery, EventRepository, FlowQueries, FlowRow, NetProtocol,
-    RepoError, Timestamp,
+    ProgramTraffic, RepoError, Timestamp,
 };
 
 use crate::codec::{
@@ -240,6 +240,43 @@ impl FlowQueries for SqliteStore {
             });
         }
         Ok(destinations)
+    }
+    fn top_programs_by_traffic(
+        &self,
+        from: Timestamp,
+        to: Timestamp,
+        limit: usize,
+    ) -> Result<Vec<ProgramTraffic>, RepoError> {
+        // One program per process instance; traffic with no owner is one program per reported PID. Loopback is the whole 127.0.0.0/8
+        // block and ::1 (the same set `IpAddr::is_loopback` recognises). Ties are broken by pid so the order is stable.
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT process_instance_id, MIN(pid), SUM(bytes_sent), SUM(bytes_received), COUNT(*)
+                 FROM flows
+                 WHERE window_start >= ?1 AND window_start <= ?2
+                   AND remote_addr NOT LIKE '127.%' AND remote_addr <> '::1'
+                 GROUP BY COALESCE(process_instance_id, 'pid:' || pid)
+                 ORDER BY SUM(bytes_sent) + SUM(bytes_received) DESC, MIN(pid) ASC
+                 LIMIT ?3",
+            )
+            .map_err(backend)?;
+        let mut rows = statement
+            .query(params![from.as_micros(), to.as_micros(), i64::try_from(limit).unwrap_or(i64::MAX)])
+            .map_err(backend)?;
+
+        let mut programs = Vec::new();
+        while let Some(row) = rows.next().map_err(backend)? {
+            let owner: Option<IdBytes> = row.get(0).map_err(backend)?;
+            programs.push(ProgramTraffic {
+                process: owner.map(instance_from_blob),
+                pid: row.get(1).map_err(backend)?,
+                bytes_sent: to_u64(row.get(2).map_err(backend)?),
+                bytes_received: to_u64(row.get(3).map_err(backend)?),
+                flow_count: row.get(4).map_err(backend)?,
+            });
+        }
+        Ok(programs)
     }
     fn recent_flows(&self, from: Timestamp, to: Timestamp, limit: usize) -> Result<Vec<FlowRow>, RepoError> {
         let mut statement = self

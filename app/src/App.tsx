@@ -5,6 +5,7 @@ import { AiEnabledProvider } from './components/AiEnabled';
 import { StatusBanner } from './components/StatusBanner';
 import { usePolled } from './hooks/usePolled';
 import { APP_VERSION } from './version';
+import { Activity } from './views/Activity';
 import { AiHelp } from './views/AiHelp';
 import { Connections } from './views/Connections';
 import { Findings } from './views/Findings';
@@ -12,10 +13,11 @@ import { History } from './views/History';
 import { Overview } from './views/Overview';
 import { Processes } from './views/Processes';
 
-type ViewId = 'overview' | 'processes' | 'connections' | 'findings' | 'history' | 'ai';
+type ViewId = 'overview' | 'activity' | 'processes' | 'connections' | 'findings' | 'history' | 'ai';
 
 const VIEWS: Array<{ id: ViewId; nav: string; title: string }> = [
   { id: 'overview', nav: 'Overview', title: 'Workstation Overview' },
+  { id: 'activity', nav: 'Activity', title: 'Activity' },
   { id: 'processes', nav: 'Processes', title: 'Processes' },
   { id: 'connections', nav: 'Connections', title: 'Connections' },
   { id: 'findings', nav: 'Findings', title: 'Findings' },
@@ -31,6 +33,8 @@ function CurrentView({ view }: { view: ViewId }) {
   switch (view) {
     case 'overview':
       return <Overview />;
+    case 'activity':
+      return <Activity />;
     case 'processes':
       return <Processes />;
     case 'connections':

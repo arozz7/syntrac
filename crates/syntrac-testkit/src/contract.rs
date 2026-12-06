@@ -301,6 +301,10 @@ pub fn flow_queries_contract<R: EventRepository + FlowQueries>(make: impl Fn() -
     destinations_are_ranked_by_total_bytes_and_summed(make());
     destinations_respect_the_range_and_the_limit(make());
     destinations_of_an_empty_store_are_empty(make());
+    programs_are_ranked_by_total_bytes_and_summed(make());
+    programs_respect_the_range_and_the_limit(make());
+    traffic_to_this_machine_is_not_counted_against_a_program(make());
+    programs_of_an_empty_store_are_empty(make());
 }
 
 fn flow_event(
@@ -825,4 +829,58 @@ fn a_program_without_an_owner_keeps_its_memory_in_the_list<R: MetricsRepository>
     let ownerless: Vec<_> = breakdown.processes.iter().filter(|p| p.instance.is_none()).collect();
     assert_eq!(ownerless.len(), 1);
     assert_eq!((ownerless[0].pid, ownerless[0].avg_bytes), (9, 700));
+}
+
+// ---- network traffic per program (the Activity page)
+
+fn programs_are_ranked_by_total_bytes_and_summed<R: EventRepository + FlowQueries>(mut repo: R) {
+    fill_flows(&mut repo);
+    let a = ProcessInstanceId::from_pid_and_creation(1, at_secs(0));
+    let b = ProcessInstanceId::from_pid_and_creation(2, at_secs(0));
+
+    let programs = repo.top_programs_by_traffic(at_secs(0), at_secs(100), 10).unwrap();
+
+    assert_eq!(programs.len(), 3);
+    assert_eq!((programs[0].process, programs[0].pid), (Some(a), 1), "busiest first");
+    assert_eq!(
+        (programs[0].bytes_sent, programs[0].bytes_received, programs[0].flow_count),
+        (155, 1505, 3),
+        "all of A's flows, to every address"
+    );
+    assert_eq!((programs[1].process, programs[1].bytes_sent, programs[1].bytes_received), (Some(b), 10, 10));
+    // A flow with no owner is its own program, named by the PID the source reported.
+    assert_eq!((programs[2].process, programs[2].pid, programs[2].bytes_sent), (None, 99, 1));
+}
+
+fn programs_respect_the_range_and_the_limit<R: EventRepository + FlowQueries>(mut repo: R) {
+    fill_flows(&mut repo);
+
+    let later = repo.top_programs_by_traffic(at_secs(15), at_secs(100), 10).unwrap();
+    assert_eq!(
+        (later[0].bytes_sent, later[0].bytes_received, later[0].flow_count),
+        (55, 505, 2),
+        "the flow at t=10 is outside the range"
+    );
+
+    let top_one = repo.top_programs_by_traffic(at_secs(0), at_secs(100), 1).unwrap();
+    assert_eq!(top_one.len(), 1);
+}
+
+fn traffic_to_this_machine_is_not_counted_against_a_program<R: EventRepository + FlowQueries>(mut repo: R) {
+    let mut f = EventFactory::default();
+    let a = ProcessInstanceId::from_pid_and_creation(1, at_secs(0));
+    repo.append(&[
+        flow_event(&mut f, 10, Some(a), 1, std::net::Ipv4Addr::LOCALHOST, 9_000, 9_000),
+        flow_event(&mut f, 11, Some(a), 1, BEACON_TARGET, 5, 7),
+    ])
+    .unwrap();
+
+    let programs = repo.top_programs_by_traffic(at_secs(0), at_secs(100), 10).unwrap();
+
+    assert_eq!(programs.len(), 1);
+    assert_eq!((programs[0].bytes_sent, programs[0].bytes_received, programs[0].flow_count), (5, 7, 1));
+}
+
+fn programs_of_an_empty_store_are_empty<R: EventRepository + FlowQueries>(repo: R) {
+    assert!(repo.top_programs_by_traffic(at_secs(0), at_secs(100), 10).unwrap().is_empty());
 }

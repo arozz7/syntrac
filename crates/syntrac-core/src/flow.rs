@@ -25,6 +25,17 @@ pub struct Destination {
     pub process_count: u32,
 }
 
+/// How much one program sent and received over a time range, to every address except this machine itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProgramTraffic {
+    /// `None` for traffic whose owner is unknown: such traffic is one program per PID the source reported.
+    pub process: Option<ProcessInstanceId>,
+    pub pid: u32,
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+    pub flow_count: u32,
+}
+
 /// One stored flow, as the UI lists it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FlowRow {

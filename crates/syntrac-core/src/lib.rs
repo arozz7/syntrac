@@ -88,7 +88,7 @@ pub use findings_run::{
     clean_candidate, run_detection, DetectError, DetectionState, DetectionStateRepository, Detector,
     ExpectationRepository, FindingRepository, RunReport, FIRST_DAY_MICROS,
 };
-pub use flow::{Destination, FlowAggregator, FlowRow};
+pub use flow::{Destination, FlowAggregator, FlowRow, ProgramTraffic};
 pub use folder_protection::{
     build_folder_problem, is_protected_folder, is_protected_folder_on_system_drive, is_protected_on_system_drive,
     is_protected_path, system_drive,

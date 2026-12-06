@@ -12,6 +12,7 @@ use serde::Serialize;
 use syntrac_core::{AddressScope, SystemClock};
 use tauri::State;
 
+use crate::activity::ActivityView;
 use crate::backend::{Backend, Data};
 use crate::health::HealthView;
 use crate::history::SystemHistoryView;
@@ -42,6 +43,12 @@ fn internal<T>() -> Data<T> {
 pub async fn get_health(backend: State<'_, SharedBackend>) -> Result<HealthView, ()> {
     let backend = Arc::clone(&backend);
     Ok(blocking(move || backend.health()).await.unwrap_or_else(|| HealthView::unknown("Internal error.")))
+}
+
+#[tauri::command]
+pub async fn get_activity(backend: State<'_, SharedBackend>, range_secs: u64) -> Result<Data<ActivityView>, ()> {
+    let backend = Arc::clone(&backend);
+    Ok(blocking(move || backend.activity(range_secs)).await.unwrap_or_else(internal))
 }
 
 #[tauri::command]

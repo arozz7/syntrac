@@ -46,6 +46,17 @@ describe('App', () => {
     expect(await screen.findByText('browser.exe')).toBeTruthy();
   });
 
+  it('has an Activity view, next to the overview, that shows the busiest programs per metric', async () => {
+    show();
+    await screen.findByText('chrome.exe');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Activity' }));
+
+    expect(await screen.findByRole('region', { name: 'CPU' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('Activity');
+    expect(screen.getByRole('button', { name: 'Activity' }).getAttribute('aria-current')).toBe('page');
+  });
+
   it('shows how many findings are open next to Findings in the sidebar, and nothing when there are none', async () => {
     const api = makeFakeApi();
     render(

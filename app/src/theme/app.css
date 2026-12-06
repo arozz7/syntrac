@@ -167,6 +167,22 @@
   grid-column: 1 / -1;
 }
 
+/* Activity: the last minute beside the chosen range, in two lists that have to fit half a card each. */
+.activity__columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  gap: 1rem 2rem;
+}
+
+.activity__columns h3 {
+  margin: 0 0 0.5rem;
+  font-size: 0.95rem;
+}
+
+.activity__columns .bars__row {
+  grid-template-columns: minmax(6rem, 1.2fr) 1.5fr 4.5rem 6.5rem;
+}
+
 /* A program's details open below a long list and are scrolled to. While their data loads they would be short, so the page could not scroll
    to them, and the browser would then keep the page pinned to its bottom as they grew. A screen's height of room lets them be reached at once. */
 .program-detail {

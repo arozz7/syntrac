@@ -102,6 +102,13 @@ with each one's peak; the rows add up to the memory in use together with "all ot
 itself: kernel, drivers, compressed memory, and programs SYNTRAC is not allowed to read). *Who is using the GPU* does the same for the GPU.
 *Network destinations* lists where traffic went.
 
+**Activity.** Who is busy, metric by metric: a card each for CPU, memory, GPU and network, showing the three busiest programs **right now** (the
+last minute) next to the three busiest over the range you choose. The two lists can differ: a program that has just started working shows up on
+the left long before it changes the right. The figures mean the same as on the Overview (CPU a share of the whole machine, memory the physical
+memory held, GPU a share of the program's busiest engine, network bytes sent plus received, not counting traffic to this machine itself). A metric
+that was not recorded in a window says so instead of showing an idle list. There is no disk card: SYNTRAC records disk activity for the machine,
+not per program.
+
 ![Processes](images/processes.png)
 
 **Processes** lists every process SYNTRAC has recorded, with its id, whether it is still running, when it started and ended, and its path. **Connections** lists

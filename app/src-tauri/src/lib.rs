@@ -1,6 +1,7 @@
 //! SYNTRAC desktop app (unelevated). It never collects anything: it reads the collector's database read-only and
 //! asks the collector's pipe how it is doing.
 
+pub mod activity;
 pub mod ai_commands;
 pub mod ai_control;
 pub mod ai_investigate;
@@ -142,6 +143,7 @@ pub fn run() {
             ai_commands::ai_cancel_question,
             commands::get_health,
             commands::get_overview,
+            commands::get_activity,
             commands::list_processes,
             commands::list_connections,
             commands::get_system_history,

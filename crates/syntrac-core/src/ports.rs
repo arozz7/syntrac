@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::event::{EventCategory, EventEnvelope};
-use crate::flow::{Destination, FlowRow};
+use crate::flow::{Destination, FlowRow, ProgramTraffic};
 use crate::identity::ProcessInstanceId;
 use crate::metrics::{CpuBreakdown, GpuBreakdown, MemoryBreakdown, MetricsSample, PurgeCounts, SystemPoint};
 use crate::time::Timestamp;
@@ -125,6 +125,15 @@ pub trait FlowQueries {
     /// Remote endpoints by total bytes (sent + received), busiest first. A flow counts when its
     /// window starts within the inclusive range.
     fn top_destinations(&self, from: Timestamp, to: Timestamp, limit: usize) -> Result<Vec<Destination>, RepoError>;
+
+    /// Programs by total bytes (sent + received), busiest first, at most `limit`. Traffic to this machine itself (loopback) is not
+    /// counted: it says nothing about what is using the network. A flow counts when its window starts within the inclusive range.
+    fn top_programs_by_traffic(
+        &self,
+        from: Timestamp,
+        to: Timestamp,
+        limit: usize,
+    ) -> Result<Vec<ProgramTraffic>, RepoError>;
 
     /// The most recent flows whose window starts within the inclusive range, newest first, each with the name
     /// of the process that made it when that process is known.

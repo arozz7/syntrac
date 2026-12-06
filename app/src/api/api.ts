@@ -11,6 +11,7 @@ import type {
   SavedMark,
 } from './aiTypes';
 import type {
+  ActivityView,
   ConnectionRowView,
   Data,
   DestinationHistoryView,
@@ -42,6 +43,8 @@ import type {
 export interface Api {
   health(): Promise<HealthView>;
   overview(rangeSecs: number): Promise<Data<OverviewView>>;
+  /** The busiest programs per metric: over the last minute and over the range. */
+  activity(rangeSecs: number): Promise<Data<ActivityView>>;
   /** The machine hour by hour from the rollups, which outlive the detail. */
   systemHistory(rangeSecs: number): Promise<Data<SystemHistoryView>>;
   /** The programs that used the most of `metric` over the range, from the rollups. */
@@ -210,6 +213,7 @@ export const tauriApi: Api = {
     }
   },
   overview: (rangeSecs) => data<OverviewView>('get_overview', { rangeSecs }),
+  activity: (rangeSecs) => data<ActivityView>('get_activity', { rangeSecs }),
   systemHistory: (rangeSecs) => data<SystemHistoryView>('get_system_history', { rangeSecs }),
   topPrograms: (rangeSecs, metric, limit, groupByProduct) =>
     data<ProgramsView>('get_top_programs', { rangeSecs, metric, limit, groupByProduct }),

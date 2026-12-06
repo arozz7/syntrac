@@ -6,8 +6,8 @@ use std::net::IpAddr;
 use syntrac_core::{
     CpuBreakdown, CpuContribution, Destination, EventEnvelope, EventPayload, EventQuery, EventRepository, FlowQueries,
     FlowRow, GpuBreakdown, GpuContribution, MemoryBreakdown, MemoryContribution, MetricsRepository, MetricsSample,
-    ProcessFilter, ProcessInstanceId, ProcessQueries, ProcessRecord, ProcessRepository, PurgeCounts, RepoError,
-    Retention, SystemPoint, Timestamp,
+    ProcessFilter, ProcessInstanceId, ProcessQueries, ProcessRecord, ProcessRepository, ProgramTraffic, PurgeCounts,
+    RepoError, Retention, SystemPoint, Timestamp,
 };
 
 #[derive(Debug, Default)]
@@ -350,6 +350,50 @@ impl FlowQueries for InMemoryRepository {
         destinations.sort_by_key(|d| std::cmp::Reverse(d.bytes_sent + d.bytes_received));
         destinations.truncate(limit);
         Ok(destinations)
+    }
+    fn top_programs_by_traffic(
+        &self,
+        from: Timestamp,
+        to: Timestamp,
+        limit: usize,
+    ) -> Result<Vec<ProgramTraffic>, RepoError> {
+        // (bytes sent, bytes received, flows, pid) per owner; an unowned flow is its own program, keyed by the PID the source reported.
+        let mut totals: HashMap<Owner, (u64, u64, u32, u32)> = HashMap::new();
+        for event in &self.events {
+            let EventPayload::NetworkFlow { pid, remote_addr, bytes_sent, bytes_received, window_start, .. } =
+                &event.payload
+            else {
+                continue;
+            };
+            if *window_start < from || *window_start > to || remote_addr.is_loopback() {
+                continue;
+            }
+            let owner = match event.process_instance_id {
+                Some(id) => (Some(id), None),
+                None => (None, Some(*pid)),
+            };
+            let entry = totals.entry(owner).or_insert((0, 0, 0, *pid));
+            entry.0 += bytes_sent;
+            entry.1 += bytes_received;
+            entry.2 += 1;
+            entry.3 = entry.3.min(*pid);
+        }
+        let mut programs: Vec<ProgramTraffic> = totals
+            .into_iter()
+            .map(|((process, _), (sent, received, flows, pid))| ProgramTraffic {
+                process,
+                pid,
+                bytes_sent: sent,
+                bytes_received: received,
+                flow_count: flows,
+            })
+            .collect();
+        // Busiest first; ties are broken by pid, as in the SQL.
+        programs.sort_by(|a, b| {
+            (b.bytes_sent + b.bytes_received).cmp(&(a.bytes_sent + a.bytes_received)).then(a.pid.cmp(&b.pid))
+        });
+        programs.truncate(limit);
+        Ok(programs)
     }
     fn recent_flows(&self, from: Timestamp, to: Timestamp, limit: usize) -> Result<Vec<FlowRow>, RepoError> {
         let mut rows: Vec<FlowRow> = self

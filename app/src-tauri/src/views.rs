@@ -30,15 +30,15 @@ pub fn clamp_limit(requested: Option<usize>, default: usize, max: usize) -> usiz
     requested.map_or(default, |n| n.clamp(1, max))
 }
 
-fn ms(ts: Timestamp) -> i64 {
+pub(crate) fn ms(ts: Timestamp) -> i64 {
     ts.as_micros() / 1000
 }
 
-fn id_text(id: ProcessInstanceId) -> String {
+pub(crate) fn id_text(id: ProcessInstanceId) -> String {
     id.as_uuid().to_string()
 }
 
-fn range_start(now: Timestamp, range_secs: u64) -> Timestamp {
+pub(crate) fn range_start(now: Timestamp, range_secs: u64) -> Timestamp {
     let micros = i64::try_from(range_secs.saturating_mul(1_000_000)).unwrap_or(i64::MAX);
     Timestamp::from_micros(now.as_micros().saturating_sub(micros))
 }
@@ -384,7 +384,7 @@ pub fn connection_list<R: FlowQueries>(
 }
 
 /// The path of the program a process instance belongs to, when it is known.
-fn image_path_of<R: ProcessRepository>(
+pub(crate) fn image_path_of<R: ProcessRepository>(
     repo: &R,
     instance: Option<ProcessInstanceId>,
 ) -> Result<Option<String>, RepoError> {

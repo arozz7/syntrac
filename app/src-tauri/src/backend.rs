@@ -13,6 +13,7 @@ use syntrac_ipc::pipe::request;
 use syntrac_ipc::protocol::{Request, Response};
 use syntrac_store::SqliteStore;
 
+use crate::activity::{activity, ActivityView};
 use crate::db_location::{DbLocation, FileMemory, NoMemory, PathMemory};
 use crate::health::{assess_health, HealthView};
 use crate::history::range_start;
@@ -199,6 +200,10 @@ impl<C: Clock + Send + Sync> Backend<C> {
 
     pub fn overview(&self, range_secs: u64) -> Data<OverviewView> {
         self.with_store(|store, now| overview(store, now, range_secs))
+    }
+
+    pub fn activity(&self, range_secs: u64) -> Data<ActivityView> {
+        self.with_store(|store, now| activity(store, now, range_secs))
     }
 
     pub fn processes(&self, params: ProcessListParams) -> Data<Vec<ProcessRowView>> {
