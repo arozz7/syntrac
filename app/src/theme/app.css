@@ -180,7 +180,7 @@
 }
 
 .activity__columns .bars__row {
-  grid-template-columns: minmax(6rem, 1.2fr) 1.5fr 4.5rem 6.5rem;
+  grid-template-columns: minmax(10rem, 2fr) 1.2fr 4.5rem 6.5rem;
 }
 
 /* A program's details open below a long list and are scrolled to. While their data loads they would be short, so the page could not scroll
@@ -366,9 +366,13 @@
   gap: 0.25rem 0.75rem;
 }
 
+/* A long name wraps (the pid goes to a second line) rather than being cut off; only an unbroken very long name is broken. */
 .bars__name {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+}
+
+/* "pid 1703" stays in one piece, so it moves to the next line as a whole. */
+.bars__name .muted {
   white-space: nowrap;
 }
 
