@@ -146,3 +146,35 @@ describe('Overview: the GPU', () => {
     expect(await screen.findByText(/no program used the gpu/i)).toBeTruthy();
   });
 });
+
+describe('Overview, who is using memory', () => {
+  it('names who holds the memory with each program average and peak', async () => {
+    show();
+    expect(await screen.findByRole('heading', { name: 'Who is using memory' })).toBeTruthy();
+    expect(screen.getByText('devenv.exe')).toBeTruthy();
+    expect(screen.getByText('4.0 GB')).toBeTruthy();
+    expect(screen.getByText('peak 6.0 GB')).toBeTruthy();
+  });
+
+  it('says how much of the installed memory is in use and that the figures are physical memory', async () => {
+    show();
+    expect(await screen.findByText(/in use on average 16\.0 GB of 32\.0 GB/i)).toBeTruthy();
+    expect(screen.getByText(/peak 20\.0 GB/i)).toBeTruthy();
+    expect(screen.getByText(/physical memory/i)).toBeTruthy();
+  });
+
+  it('shows the memory no listed program holds as its own labelled row, with the reason', async () => {
+    show();
+    expect(await screen.findByText('Not held by a listed program')).toBeTruthy();
+    expect(screen.getByText('2.5 GB')).toBeTruthy();
+    expect(screen.getByText(/the system itself/i)).toBeTruthy();
+    expect(screen.getByText('All other programs')).toBeTruthy();
+  });
+
+  it('says so when the period has no samples', async () => {
+    const data = overview();
+    data.memory = { ...data.memory, windowSamples: 0, processes: [], systemAvgUsedBytes: 0, systemTotalBytes: 0 };
+    show(makeFakeApi({ overview: vi.fn(async () => ({ state: 'ok' as const, data })) }));
+    expect(await screen.findByText(/no memory samples in this period/i)).toBeTruthy();
+  });
+});

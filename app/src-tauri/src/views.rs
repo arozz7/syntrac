@@ -108,6 +108,34 @@ pub struct GpuView {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProcessMemoryView {
+    pub instance: Option<String>,
+    pub pid: u32,
+    pub name: String,
+    pub image_path: Option<String>,
+    /// Physical memory the program held (its working set), averaged over the period (samples it was absent from count as zero).
+    pub avg_bytes: u64,
+    pub peak_bytes: u64,
+    pub samples_present: u32,
+}
+
+/// Who held the memory in the period. Like the CPU the rows add up: the listed programs, the others and the part no listed program holds
+/// make the memory in use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryView {
+    pub window_samples: u32,
+    pub system_avg_used_bytes: u64,
+    pub system_peak_used_bytes: u64,
+    pub system_total_bytes: u64,
+    pub others_avg_bytes: u64,
+    /// Memory in use that no listed program holds: the system itself (kernel, drivers, compressed memory) and unreadable programs.
+    pub unaccounted_avg_bytes: u64,
+    pub processes: Vec<ProcessMemoryView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DestinationView {
     pub remote_addr: String,
     pub remote_port: u16,
@@ -125,6 +153,7 @@ pub struct OverviewView {
     pub system: Vec<SystemPointView>,
     pub cpu: CpuView,
     pub gpu: GpuView,
+    pub memory: MemoryView,
     pub destinations: Vec<DestinationView>,
 }
 
@@ -183,6 +212,21 @@ where
         });
     }
 
+    let memory_breakdown = repo.memory_breakdown(from, now, TOP_PROCESSES)?;
+    let mut memory_processes = Vec::with_capacity(memory_breakdown.processes.len());
+    for contribution in &memory_breakdown.processes {
+        let image_path = image_path_of(repo, contribution.instance)?;
+        memory_processes.push(ProcessMemoryView {
+            instance: contribution.instance.map(id_text),
+            pid: contribution.pid,
+            name: display_name(image_path.as_deref().unwrap_or_default(), contribution.pid),
+            image_path,
+            avg_bytes: contribution.avg_bytes,
+            peak_bytes: contribution.peak_bytes,
+            samples_present: contribution.samples_present,
+        });
+    }
+
     // Ask for more than will be shown: loopback (processes talking to this machine itself) is filtered out AFTER
     // ranking, and must not crowd real destinations out of a fixed-size list.
     let destinations = repo
@@ -217,6 +261,15 @@ where
             system_peak_percent: gpu_breakdown.system_peak_percent,
             others_peak_percent: gpu_breakdown.others_peak_percent,
             processes: gpu_processes,
+        },
+        memory: MemoryView {
+            window_samples: memory_breakdown.window_samples,
+            system_avg_used_bytes: memory_breakdown.system_avg_used_bytes,
+            system_peak_used_bytes: memory_breakdown.system_peak_used_bytes,
+            system_total_bytes: memory_breakdown.system_total_bytes,
+            others_avg_bytes: memory_breakdown.others_avg_bytes,
+            unaccounted_avg_bytes: memory_breakdown.unaccounted_avg_bytes,
+            processes: memory_processes,
         },
         destinations,
     })

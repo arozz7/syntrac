@@ -127,6 +127,36 @@ pub struct GpuBreakdown {
     pub others_peak_percent: f32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryContribution {
+    pub instance: Option<ProcessInstanceId>,
+    pub pid: u32,
+    /// Physical memory the process held (its working set), averaged over ALL samples in the window (absent samples count as zero,
+    /// as for the CPU, so the figures add up to the machine's).
+    pub avg_bytes: u64,
+    pub peak_bytes: u64,
+    /// How many samples this process appeared in.
+    pub samples_present: u32,
+}
+
+/// "What held the memory between A and B?" Memory is a level, not a rate, so the answer is an average and a peak per program. Like the CPU
+/// breakdown it adds up: the listed programs, the long tail and the unaccounted part make the memory in use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryBreakdown {
+    pub window_samples: u32,
+    /// Physical memory in use on the machine, averaged over the window, and its highest value.
+    pub system_avg_used_bytes: u64,
+    pub system_peak_used_bytes: u64,
+    /// Installed memory (the highest value seen in the window).
+    pub system_total_bytes: u64,
+    /// Heaviest first.
+    pub processes: Vec<MemoryContribution>,
+    /// Average memory of everything outside the per-sample top list.
+    pub others_avg_bytes: u64,
+    /// Memory in use that no listed program holds: the system itself (kernel, drivers, caches) and processes the collector cannot read.
+    pub unaccounted_avg_bytes: u64,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PurgeCounts {
     pub events: u64,

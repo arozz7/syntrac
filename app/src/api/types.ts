@@ -83,6 +83,29 @@ export interface GpuView {
   processes: ProcessGpuView[];
 }
 
+export interface ProcessMemoryView {
+  instance: string | null;
+  pid: number;
+  name: string;
+  imagePath: string | null;
+  /** Physical memory the program held (its working set), averaged over the period; samples it was absent from count as zero. */
+  avgBytes: number;
+  peakBytes: number;
+  samplesPresent: number;
+}
+
+/** Who held the memory in the period. The rows add up: the listed programs, the others and the unaccounted part make the memory in use. */
+export interface MemoryView {
+  windowSamples: number;
+  systemAvgUsedBytes: number;
+  systemPeakUsedBytes: number;
+  systemTotalBytes: number;
+  othersAvgBytes: number;
+  /** Memory in use that no listed program holds: the system itself (kernel, drivers, compressed memory) and unreadable programs. */
+  unaccountedAvgBytes: number;
+  processes: ProcessMemoryView[];
+}
+
 export interface DestinationView {
   remoteAddr: string;
   remotePort: number;
@@ -98,6 +121,7 @@ export interface OverviewView {
   system: SystemPointView[];
   cpu: CpuView;
   gpu: GpuView;
+  memory: MemoryView;
   destinations: DestinationView[];
 }
 

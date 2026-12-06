@@ -5,8 +5,9 @@ use std::net::IpAddr;
 
 use syntrac_core::{
     CpuBreakdown, CpuContribution, Destination, EventEnvelope, EventPayload, EventQuery, EventRepository, FlowQueries,
-    FlowRow, GpuBreakdown, GpuContribution, MetricsRepository, MetricsSample, ProcessFilter, ProcessInstanceId,
-    ProcessQueries, ProcessRecord, ProcessRepository, PurgeCounts, RepoError, Retention, SystemPoint, Timestamp,
+    FlowRow, GpuBreakdown, GpuContribution, MemoryBreakdown, MemoryContribution, MetricsRepository, MetricsSample,
+    ProcessFilter, ProcessInstanceId, ProcessQueries, ProcessRecord, ProcessRepository, PurgeCounts, RepoError,
+    Retention, SystemPoint, Timestamp,
 };
 
 #[derive(Debug, Default)]
@@ -235,6 +236,60 @@ impl MetricsRepository for InMemoryRepository {
             system_peak_percent: readings.iter().copied().fold(0.0_f32, f32::max),
             processes,
             others_peak_percent: others_peak,
+        })
+    }
+
+    fn memory_breakdown(&self, from: Timestamp, to: Timestamp, limit: usize) -> Result<MemoryBreakdown, RepoError> {
+        let samples: Vec<&MetricsSample> = self.metrics.iter().filter(|s| s.ts >= from && s.ts <= to).collect();
+        if samples.is_empty() {
+            return Ok(MemoryBreakdown {
+                window_samples: 0,
+                system_avg_used_bytes: 0,
+                system_peak_used_bytes: 0,
+                system_total_bytes: 0,
+                processes: Vec::new(),
+                others_avg_bytes: 0,
+                unaccounted_avg_bytes: 0,
+            });
+        }
+        let divisor = samples.len() as u64;
+
+        // (sum, peak, samples present) per (instance, pid)
+        let mut totals: HashMap<(Option<ProcessInstanceId>, u32), (u64, u64, u32)> = HashMap::new();
+        for sample in &samples {
+            for process in &sample.processes {
+                let entry = totals.entry((process.instance, process.pid)).or_insert((0, 0, 0));
+                entry.0 += process.memory_bytes;
+                entry.1 = entry.1.max(process.memory_bytes);
+                entry.2 += 1;
+            }
+        }
+        // Measured across ALL listed processes, before the limit hides some of them.
+        let listed_avg = totals.values().map(|(sum, _, _)| sum).sum::<u64>() / divisor;
+        let mut processes: Vec<MemoryContribution> = totals
+            .into_iter()
+            .map(|((instance, pid), (sum, peak, present))| MemoryContribution {
+                instance,
+                pid,
+                avg_bytes: sum / divisor,
+                peak_bytes: peak,
+                samples_present: present,
+            })
+            .collect();
+        // Heaviest first; ties are broken by pid, as in the SQL.
+        processes.sort_by(|a, b| b.avg_bytes.cmp(&a.avg_bytes).then(a.pid.cmp(&b.pid)));
+        processes.truncate(limit);
+
+        let system_avg = samples.iter().map(|s| s.system.memory_used_bytes).sum::<u64>() / divisor;
+        let others_avg = samples.iter().map(|s| s.others.memory_bytes).sum::<u64>() / divisor;
+        Ok(MemoryBreakdown {
+            window_samples: samples.len() as u32,
+            system_avg_used_bytes: system_avg,
+            system_peak_used_bytes: samples.iter().map(|s| s.system.memory_used_bytes).max().unwrap_or(0),
+            system_total_bytes: samples.iter().map(|s| s.system.memory_total_bytes).max().unwrap_or(0),
+            processes,
+            others_avg_bytes: others_avg,
+            unaccounted_avg_bytes: system_avg.saturating_sub(listed_avg).saturating_sub(others_avg),
         })
     }
 }

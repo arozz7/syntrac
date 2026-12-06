@@ -97,8 +97,10 @@ installed) or **Unknown**. When the service is offline, the screens still show t
 **Overview.** The last 15 minutes, hour, 6 hours or day. The *System* chart draws CPU and memory as shares of the whole machine and the
 GPU as a dotted line (a share of its busiest engine). *Who is using the CPU* lists the programs that used it, as a share of the whole
 machine; the rows add up to the system average together with "everything else" and "not attributed to any process" (interrupt and driver
-time, and programs SYNTRAC is not allowed to read). *Who is using the GPU* does the same for the GPU. *Network destinations* lists where
-traffic went.
+time, and programs SYNTRAC is not allowed to read). *Who is using memory* lists the programs holding the most physical memory (RAM) on average,
+with each one's peak; the rows add up to the memory in use together with "all other programs" and "not held by a listed program" (the system
+itself: kernel, drivers, compressed memory, and programs SYNTRAC is not allowed to read). *Who is using the GPU* does the same for the GPU.
+*Network destinations* lists where traffic went.
 
 ![Processes](images/processes.png)
 

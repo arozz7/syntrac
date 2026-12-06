@@ -6,12 +6,15 @@ import type {
   OverviewView,
   ProcessCpuView,
   ProcessGpuView,
+  ProcessMemoryView,
   ProcessRowView,
   SystemHistoryView,
   SystemHourView,
 } from '../api/types';
 
 export const NOW = new Date(2026, 10, 12, 9, 5, 7).getTime();
+
+const GB = 1024 ** 3;
 
 export function health(overrides: Partial<HealthView> = {}): HealthView {
   return {
@@ -75,6 +78,16 @@ export function overview(overrides: Partial<OverviewView> = {}): OverviewView {
     },
     // No GPU readings by default (a period without GPU counters); the GPU tests give the card its own data.
     gpu: { readingSamples: 0, systemAvgPercent: 0, systemPeakPercent: 0, othersPeakPercent: 0, processes: [] },
+    // 16 GB in use of 32 GB: two programs hold 4 GB and 2 GB, the others 1.5 GB, and 2.5 GB belongs to the system itself.
+    memory: {
+      windowSamples: 174,
+      systemAvgUsedBytes: 16 * GB,
+      systemPeakUsedBytes: 20 * GB,
+      systemTotalBytes: 32 * GB,
+      othersAvgBytes: 1.5 * GB,
+      unaccountedAvgBytes: 2.5 * GB,
+      processes: [memoryProcess('devenv.exe', 4 * GB, 3), memoryProcess('Code.exe', 2 * GB, 4)],
+    },
     destinations: [
       {
         remoteAddr: '57.144.180.192',
@@ -150,6 +163,19 @@ export function systemHistory(overrides: Partial<SystemHistoryView> = {}): Syste
     historyStartsMs: NOW - 5 * 86_400_000,
     hours: [systemHour(NOW - 3 * 3_600_000), systemHour(NOW - 2 * 3_600_000, { cpuAvgPercent: 20 })],
     ...overrides,
+  };
+}
+
+/** A program holding `avgBytes` of memory on average; its peak is half as much again. */
+export function memoryProcess(name: string, avgBytes: number, pid: number): ProcessMemoryView {
+  return {
+    instance: `inst-${pid}`,
+    pid,
+    name,
+    imagePath: `C:\\apps\\${name}`,
+    avgBytes,
+    peakBytes: avgBytes * 1.5,
+    samplesPresent: 10,
   };
 }
 

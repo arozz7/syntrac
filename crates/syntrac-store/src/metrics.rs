@@ -2,8 +2,9 @@
 
 use rusqlite::{params, OptionalExtension};
 use syntrac_core::{
-    CpuBreakdown, CpuContribution, GpuBreakdown, GpuContribution, MetricsRepository, MetricsSample, OtherProcesses,
-    PurgeCounts, RepoError, Retention, SystemMetrics, SystemPoint, Timestamp,
+    CpuBreakdown, CpuContribution, GpuBreakdown, GpuContribution, MemoryBreakdown, MemoryContribution,
+    MetricsRepository, MetricsSample, OtherProcesses, PurgeCounts, RepoError, Retention, SystemMetrics, SystemPoint,
+    Timestamp,
 };
 
 use crate::codec::{instance_from_blob, instance_to_blob, to_i64, to_u64, IdBytes};
@@ -218,6 +219,84 @@ impl MetricsRepository for SqliteStore {
             system_peak_percent: system_peak.unwrap_or(0.0) as f32,
             processes,
             others_peak_percent: others_peak.unwrap_or(0.0) as f32,
+        })
+    }
+
+    fn memory_breakdown(&self, from: Timestamp, to: Timestamp, limit: usize) -> Result<MemoryBreakdown, RepoError> {
+        let (window_samples, used_sum, used_peak, total, others_sum): (
+            u32,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+        ) = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*), SUM(memory_used), MAX(memory_used), MAX(memory_total), SUM(others_memory)
+                     FROM system_metrics WHERE ts >= ?1 AND ts <= ?2",
+                params![from.as_micros(), to.as_micros()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .map_err(backend)?;
+        if window_samples == 0 {
+            return Ok(MemoryBreakdown {
+                window_samples: 0,
+                system_avg_used_bytes: 0,
+                system_peak_used_bytes: 0,
+                system_total_bytes: 0,
+                processes: Vec::new(),
+                others_avg_bytes: 0,
+                unaccounted_avg_bytes: 0,
+            });
+        }
+        let divisor = u64::from(window_samples);
+        let system_avg = to_u64(used_sum.unwrap_or(0)) / divisor;
+        let others_avg = to_u64(others_sum.unwrap_or(0)) / divisor;
+
+        // Summed over ALL listed processes, before LIMIT hides some of them.
+        let listed_total: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT SUM(memory_bytes) FROM process_metrics WHERE ts >= ?1 AND ts <= ?2",
+                params![from.as_micros(), to.as_micros()],
+                |row| row.get(0),
+            )
+            .map_err(backend)?;
+        let listed_avg = to_u64(listed_total.unwrap_or(0)) / divisor;
+
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT instance, pid, SUM(memory_bytes), MAX(memory_bytes), COUNT(*)
+                 FROM process_metrics WHERE ts >= ?1 AND ts <= ?2
+                 GROUP BY instance, pid
+                 ORDER BY SUM(memory_bytes) DESC, pid ASC
+                 LIMIT ?3",
+            )
+            .map_err(backend)?;
+        let mut rows = statement
+            .query(params![from.as_micros(), to.as_micros(), i64::try_from(limit).unwrap_or(i64::MAX)])
+            .map_err(backend)?;
+        let mut processes = Vec::new();
+        while let Some(row) = rows.next().map_err(backend)? {
+            let instance: Option<IdBytes> = row.get(0).map_err(backend)?;
+            processes.push(MemoryContribution {
+                instance: instance.map(instance_from_blob),
+                pid: row.get(1).map_err(backend)?,
+                avg_bytes: to_u64(row.get(2).map_err(backend)?) / divisor,
+                peak_bytes: to_u64(row.get(3).map_err(backend)?),
+                samples_present: row.get(4).map_err(backend)?,
+            });
+        }
+
+        Ok(MemoryBreakdown {
+            window_samples,
+            system_avg_used_bytes: system_avg,
+            system_peak_used_bytes: to_u64(used_peak.unwrap_or(0)),
+            system_total_bytes: to_u64(total.unwrap_or(0)),
+            processes,
+            others_avg_bytes: others_avg,
+            unaccounted_avg_bytes: system_avg.saturating_sub(listed_avg).saturating_sub(others_avg),
         })
     }
 }

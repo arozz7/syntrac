@@ -203,3 +203,16 @@ pub fn with_gpu_reading(mut sample: MetricsSample, busiest_engine_percent: Optio
     sample.system.gpu_percent = busiest_engine_percent;
     sample
 }
+
+/// A process holding `memory_bytes` of physical memory (and no CPU or GPU use).
+pub fn memory_process_metric(pid: u32, instance: Option<ProcessInstanceId>, memory_bytes: u64) -> ProcessMetric {
+    ProcessMetric { memory_bytes, ..process_metric(pid, instance, 0.0) }
+}
+
+/// The same sample with the machine's memory in use and installed, and the long tail's memory.
+pub fn with_memory(mut sample: MetricsSample, used_bytes: u64, total_bytes: u64, others_bytes: u64) -> MetricsSample {
+    sample.system.memory_used_bytes = used_bytes;
+    sample.system.memory_total_bytes = total_bytes;
+    sample.others.memory_bytes = others_bytes;
+    sample
+}

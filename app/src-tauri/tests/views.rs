@@ -8,8 +8,8 @@ use syntrac_app_lib::views::{
 };
 use syntrac_core::{EventRepository, MetricsRepository, ProcessInstanceId, ProcessRepository, Timestamp};
 use syntrac_testkit::fixtures::{
-    at_secs, gpu_process_metric, metrics_sample, net_flow, process_metric, running_process, with_gpu_reading,
-    EventFactory, BEACON_TARGET,
+    at_secs, gpu_process_metric, memory_process_metric, metrics_sample, net_flow, process_metric, running_process,
+    with_gpu_reading, with_memory, EventFactory, BEACON_TARGET,
 };
 use syntrac_testkit::InMemoryRepository;
 
@@ -261,4 +261,47 @@ fn the_series_carries_the_gpu_and_the_downsampling_does_not_dilute_it_with_sampl
     assert_eq!(view.system[0].gpu_percent, None, "a point made only of samples without a reading has none");
     let last = view.system.last().unwrap().gpu_percent.expect("a reading at the end");
     assert!((last - 40.0).abs() < 1e-3, "40% of the samples that had a reading, not 20% of all of them: {last}");
+}
+
+// ---- memory (the "who is using memory" card)
+
+#[test]
+fn the_memory_breakdown_names_each_program_with_its_average_and_peak_and_the_memory_no_program_holds() {
+    let mut repo = InMemoryRepository::default();
+    let chrome = named(1, 100, r"C:\Program Files\Google\Chrome\chrome.exe");
+    repo.record_start(chrome.clone()).unwrap();
+    // In use 5 000 then 6 000 of 10 000; chrome holds 2 000 then 4 000; the long tail holds 500 each time.
+    for (at, used, held) in [(9_800, 5_000, 2_000), (9_900, 6_000, 4_000)] {
+        repo.append_metrics(&with_memory(
+            metrics_sample(at, 10.0, vec![memory_process_metric(1, Some(chrome.id), held)], 0.0, 0),
+            used,
+            10_000,
+            500,
+        ))
+        .unwrap();
+    }
+
+    let view = overview(&repo, now(), 3600).unwrap();
+
+    let top = &view.memory.processes[0];
+    assert_eq!((top.name.as_str(), top.pid), ("chrome.exe", 1));
+    assert_eq!((top.avg_bytes, top.peak_bytes), (3_000, 4_000));
+    assert_eq!(top.instance.as_deref(), Some(chrome.id.as_uuid().to_string().as_str()));
+    assert_eq!((view.memory.system_avg_used_bytes, view.memory.system_peak_used_bytes), (5_500, 6_000));
+    assert_eq!(view.memory.system_total_bytes, 10_000);
+    assert_eq!(view.memory.others_avg_bytes, 500);
+    assert_eq!(
+        view.memory.unaccounted_avg_bytes, 2_000,
+        "5 500 in use, minus 3 000 held by chrome and 500 by the tail"
+    );
+}
+
+#[test]
+fn a_period_without_samples_has_an_empty_memory_card() {
+    let repo = InMemoryRepository::default();
+
+    let view = overview(&repo, now(), 3600).unwrap();
+
+    assert_eq!(view.memory.window_samples, 0);
+    assert!(view.memory.processes.is_empty());
 }

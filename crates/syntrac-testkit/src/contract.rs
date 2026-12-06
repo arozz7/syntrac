@@ -8,8 +8,8 @@ use syntrac_core::{
 };
 
 use crate::fixtures::{
-    at_secs, dns_query, gpu_process_metric, metrics_sample, net_flow, process_exited, process_metric, process_started,
-    running_process, with_gpu_reading, EventFactory, BEACON_TARGET,
+    at_secs, dns_query, gpu_process_metric, memory_process_metric, metrics_sample, net_flow, process_exited,
+    process_metric, process_started, running_process, with_gpu_reading, with_memory, EventFactory, BEACON_TARGET,
 };
 
 pub fn process_repository_contract<R: ProcessRepository>(make: impl Fn() -> R) {
@@ -195,6 +195,12 @@ pub fn metrics_repository_contract<R: MetricsRepository>(make: impl Fn() -> R) {
     gpu_breakdown_respects_the_window_ranks_heaviest_first_and_applies_the_limit(make());
     gpu_breakdown_lists_only_programs_that_used_the_gpu_and_reports_the_tail(make());
     gpu_breakdown_of_a_window_without_readings_or_samples_is_empty(make());
+    memory_breakdown_averages_over_every_sample_in_the_window(make());
+    memory_breakdown_respects_the_window_ranks_heaviest_first_and_applies_the_limit(make());
+    memory_breakdown_reports_the_tail_and_the_memory_no_listed_program_holds(make());
+    memory_breakdown_of_an_empty_window_is_empty(make());
+    the_unaccounted_memory_never_goes_negative(make());
+    a_program_without_an_owner_keeps_its_memory_in_the_list(make());
 }
 
 fn fill_metrics<R: MetricsRepository>(repo: &mut R) -> (ProcessInstanceId, ProcessInstanceId) {
@@ -705,4 +711,118 @@ fn gpu_breakdown_of_a_window_without_readings_or_samples_is_empty<R: MetricsRepo
     let none = repo.gpu_breakdown(at_secs(0), at_secs(100), 10).unwrap();
     assert_eq!((none.window_samples, none.reading_samples), (1, 0));
     assert!(none.processes.is_empty());
+}
+
+// ---- memory (the "who is using memory" card)
+
+const MEMORY_TOTAL: u64 = 10_000;
+
+/// A and B hold memory; the machine has 10 000 bytes. Every sample's long tail holds 500.
+/// t=10: in use 6 000, A 3 000, B 1 000. t=20: in use 5 000, A 3 000 (B gone). t=30: in use 4 000, A 1 000, B 1 000.
+/// t=40: in use 2 000, nobody listed.
+fn fill_memory<R: MetricsRepository>(repo: &mut R) -> (ProcessInstanceId, ProcessInstanceId) {
+    let a = ProcessInstanceId::from_pid_and_creation(1, at_secs(0));
+    let b = ProcessInstanceId::from_pid_and_creation(2, at_secs(0));
+    let sample =
+        |at, used, processes| with_memory(metrics_sample(at, 10.0, processes, 1.0, 5), used, MEMORY_TOTAL, 500);
+    repo.append_metrics(&sample(
+        10,
+        6_000,
+        vec![memory_process_metric(1, Some(a), 3_000), memory_process_metric(2, Some(b), 1_000)],
+    ))
+    .unwrap();
+    repo.append_metrics(&sample(20, 5_000, vec![memory_process_metric(1, Some(a), 3_000)])).unwrap();
+    repo.append_metrics(&sample(
+        30,
+        4_000,
+        vec![memory_process_metric(1, Some(a), 1_000), memory_process_metric(2, Some(b), 1_000)],
+    ))
+    .unwrap();
+    repo.append_metrics(&sample(40, 2_000, vec![])).unwrap();
+    (a, b)
+}
+
+fn memory_breakdown_averages_over_every_sample_in_the_window<R: MetricsRepository>(mut repo: R) {
+    let (a, b) = fill_memory(&mut repo);
+
+    let breakdown = repo.memory_breakdown(at_secs(0), at_secs(100), 10).unwrap();
+
+    assert_eq!(breakdown.window_samples, 4);
+    assert_eq!((breakdown.system_avg_used_bytes, breakdown.system_peak_used_bytes), (4_250, 6_000));
+    assert_eq!(breakdown.system_total_bytes, MEMORY_TOTAL);
+    // A held memory in three of the four samples, B in two: the samples it was absent from count as zero, as for the CPU.
+    let process_a = breakdown.processes.iter().find(|p| p.instance == Some(a)).expect("A present");
+    assert_eq!((process_a.avg_bytes, process_a.peak_bytes, process_a.samples_present), (1_750, 3_000, 3));
+    let process_b = breakdown.processes.iter().find(|p| p.instance == Some(b)).expect("B present");
+    assert_eq!((process_b.avg_bytes, process_b.peak_bytes, process_b.samples_present), (500, 1_000, 2));
+}
+
+fn memory_breakdown_respects_the_window_ranks_heaviest_first_and_applies_the_limit<R: MetricsRepository>(mut repo: R) {
+    let (a, _) = fill_memory(&mut repo);
+
+    let first_two = repo.memory_breakdown(at_secs(10), at_secs(20), 10).unwrap();
+    assert_eq!(first_two.window_samples, 2);
+    assert_eq!(first_two.system_avg_used_bytes, 5_500);
+    assert_eq!(first_two.processes[0].instance, Some(a));
+    assert_eq!(first_two.processes[0].avg_bytes, 3_000);
+    assert!(first_two.processes[0].avg_bytes >= first_two.processes[1].avg_bytes, "heaviest first");
+
+    let top_one = repo.memory_breakdown(at_secs(0), at_secs(100), 1).unwrap();
+    assert_eq!(top_one.processes.len(), 1);
+    assert_eq!(top_one.processes[0].instance, Some(a));
+}
+
+fn memory_breakdown_reports_the_tail_and_the_memory_no_listed_program_holds<R: MetricsRepository>(mut repo: R) {
+    fill_memory(&mut repo);
+
+    let breakdown = repo.memory_breakdown(at_secs(0), at_secs(100), 10).unwrap();
+    assert_eq!(breakdown.others_avg_bytes, 500);
+    // In use 4 250 on average, listed programs 1 750 + 500, the tail 500: 1 500 belongs to no program the collector lists.
+    assert_eq!(breakdown.unaccounted_avg_bytes, 1_500);
+
+    // The limit hides programs from the list but not from the arithmetic.
+    let top_one = repo.memory_breakdown(at_secs(0), at_secs(100), 1).unwrap();
+    assert_eq!(top_one.unaccounted_avg_bytes, 1_500);
+}
+
+fn memory_breakdown_of_an_empty_window_is_empty<R: MetricsRepository>(repo: R) {
+    let empty = repo.memory_breakdown(at_secs(0), at_secs(100), 10).unwrap();
+    assert_eq!(empty.window_samples, 0);
+    assert!(empty.processes.is_empty());
+    assert_eq!((empty.system_avg_used_bytes, empty.system_total_bytes, empty.unaccounted_avg_bytes), (0, 0, 0));
+}
+
+fn the_unaccounted_memory_never_goes_negative<R: MetricsRepository>(mut repo: R) {
+    // The listed programs hold more than the machine reports in use (their figures are read at slightly different moments).
+    let sample = with_memory(
+        metrics_sample(10, 5.0, vec![memory_process_metric(1, None, 4_000)], 0.0, 0),
+        3_000,
+        MEMORY_TOTAL,
+        0,
+    );
+    repo.append_metrics(&sample).unwrap();
+
+    assert_eq!(repo.memory_breakdown(at_secs(0), at_secs(100), 10).unwrap().unaccounted_avg_bytes, 0);
+}
+
+fn a_program_without_an_owner_keeps_its_memory_in_the_list<R: MetricsRepository>(mut repo: R) {
+    let owned = ProcessInstanceId::from_pid_and_creation(1, at_secs(0));
+    let sample = with_memory(
+        metrics_sample(
+            10,
+            5.0,
+            vec![memory_process_metric(1, Some(owned), 2_000), memory_process_metric(9, None, 700)],
+            0.0,
+            0,
+        ),
+        5_000,
+        MEMORY_TOTAL,
+        0,
+    );
+    repo.append_metrics(&sample).unwrap();
+
+    let breakdown = repo.memory_breakdown(at_secs(0), at_secs(100), 10).unwrap();
+    let ownerless: Vec<_> = breakdown.processes.iter().filter(|p| p.instance.is_none()).collect();
+    assert_eq!(ownerless.len(), 1);
+    assert_eq!((ownerless[0].pid, ownerless[0].avg_bytes), (9, 700));
 }

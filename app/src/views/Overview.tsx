@@ -10,6 +10,7 @@ import { useSort, type SortControl } from '../hooks/useSort';
 import type { Accessors } from '../sorting';
 import { CpuContributors } from './CpuContributors';
 import { GpuContributors } from './GpuContributors';
+import { MemoryContributors } from './MemoryContributors';
 import { SystemChart } from './SystemChart';
 
 const REFRESH_MS = 5000;
@@ -102,6 +103,11 @@ function OverviewBody({ data, sort }: { data: OverviewView; sort: SortControl })
       <section className="card">
         <h2>Who is using the CPU</h2>
         <CpuContributors cpu={data.cpu} />
+      </section>
+
+      <section className="card">
+        <h2>Who is using memory</h2>
+        <MemoryContributors memory={data.memory} />
       </section>
 
       <section className="card">
