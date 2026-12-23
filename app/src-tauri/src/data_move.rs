@@ -36,7 +36,8 @@ pub fn data_location(database: &Path, free: Option<u64>, move_available: bool) -
     let mut log = database.as_os_str().to_owned();
     log.push("-wal");
     DataLocationView {
-        database_path: database.display().to_string(),
+        // The collector's config writes forward slashes; shown as one Windows path.
+        database_path: database.display().to_string().replace('/', "\\"),
         database_bytes: size(database) + size(Path::new(&log)),
         drive_free_bytes: free,
         database_found: database.is_file(),

@@ -130,6 +130,13 @@ fn the_location_view_gives_the_size_with_its_write_ahead_log_and_says_when_the_f
 }
 
 #[test]
+fn the_database_path_is_shown_with_backslashes_even_when_the_collector_reports_it_with_slashes() {
+    // The collector's config uses forward slashes; the page should read as one Windows path.
+    let view = data_location(Path::new("O:/Syntrac/data/syntrac.db"), None, true);
+    assert_eq!(view.database_path, r"O:\Syntrac\data\syntrac.db");
+}
+
+#[test]
 fn the_move_script_is_found_next_to_the_installed_program_and_nowhere_else() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(locate_script(dir.path()), None);
