@@ -17,6 +17,8 @@
 # If anything fails after the service was stopped, the config is restored and the service is started on the OLD
 # database again. -DryRun does step 1 only and changes nothing (it works without elevation).
 #
+# -UseExisting: for a database you already copied yourself. Steps 3 and 4 become one health check of that copy; the rest is the same.
+#
 # The old database files are LEFT IN PLACE. Delete them yourself when you are satisfied; this script never deletes.
 param(
     [Parameter(Mandatory = $true)][string]$UserSid,
@@ -25,6 +27,8 @@ param(
     # Which syntrac-service.exe does the database checking (it only READS files). Default: the installed one, which
     # must be a build that knows --check-db.
     [string]$CollectorExecutable,
+    # The database was already copied to <NewDataDir>\data by hand: check it and point the service at it, copying nothing.
+    [switch]$UseExisting,
     [switch]$DryRun
 )
 
@@ -57,8 +61,10 @@ if ($currentDatabase -eq $target.Database) {
 $currentFile = $currentDatabase -replace '/', '\'
 $targetFile = $target.Database -replace '/', '\'
 $targetFolder = Split-Path -Parent $targetFile
-if (-not (Test-Path -LiteralPath $currentFile)) { throw "The current database was not found: $currentFile" }
-if (Test-Path -LiteralPath $targetFile) {
+if (-not $UseExisting -and -not (Test-Path -LiteralPath $currentFile)) { throw "The current database was not found: $currentFile" }
+if ($UseExisting) {
+    if (-not (Test-Path -LiteralPath $targetFile)) { throw "-UseExisting: there is no database at $targetFile." }
+} elseif (Test-Path -LiteralPath $targetFile) {
     throw "A database already exists at $targetFile. Refusing to overwrite it; choose another folder or move that one aside yourself."
 }
 
@@ -68,11 +74,13 @@ foreach ($suffix in '', '-wal') {
     $item = Get-Item -LiteralPath ($currentFile + $suffix) -ErrorAction SilentlyContinue
     if ($item) { $sourceBytes += $item.Length }
 }
+if ($UseExisting) { $sourceBytes = 0 }
 $needed = [math]::Max($script:DefaultMinFreeBytes, 2 * $sourceBytes)
 Assert-DataRootAcceptable -DataRoot $NewDataDir -MinFreeBytes $needed
 
 Write-Host 'Checking the current database (read-only)...'
-$before = Invoke-Collector -Executable $collectorExe -Arguments @('--check-db', $currentFile)
+if ($UseExisting) { $checked = $targetFile } else { $checked = $currentFile }
+$before = Invoke-Collector -Executable $collectorExe -Arguments @('--check-db', $checked)
 if (($before.Lines -join ' ') -match 'unknown option .--check-db') {
     throw "$collectorExe is an older build that cannot check a database. Install the current build first (cargo build --release -p syntrac-service, then scripts/deploy/install-service.ps1 -UserSid <your SID>), or pass -CollectorExecutable <path to a newer syntrac-service.exe>."
 }
@@ -82,9 +90,13 @@ if ($before.ExitCode -ne 0 -or -not (Test-DatabaseReportHealthy $before.Lines)) 
 $before.Lines | ForEach-Object { Write-Host "  $_" }
 
 Write-Host ''
-Write-Host "Plan: copy $([math]::Round($sourceBytes / 1MB, 1)) MB from $currentFile"
-Write-Host "      to   $targetFile"
-Write-Host "      then point the service at it. The old files stay where they are."
+if ($UseExisting) {
+    Write-Host "Plan: use the database already at $targetFile (nothing is copied), then point the service at it."
+} else {
+    Write-Host "Plan: copy $([math]::Round($sourceBytes / 1MB, 1)) MB from $currentFile"
+    Write-Host "      to   $targetFile"
+    Write-Host "      then point the service at it. The old files stay where they are."
+}
 if ($DryRun) {
     Write-Host ''
     Write-Host 'Dry run: nothing was changed.'
@@ -106,22 +118,31 @@ try {
     Write-Host 'Preparing the new folder and its permissions...'
     Set-DataRootAcls -DataRoot $NewDataDir -UserSid $UserSid
 
-    Write-Host 'Copying...'
-    foreach ($suffix in '', '-wal') {
-        $from = $currentFile + $suffix
-        if (Test-Path -LiteralPath $from) { Copy-Item -LiteralPath $from -Destination ($targetFile + $suffix) }
-    }
-    # The shared-memory file (-shm) is rebuilt by SQLite and must not be copied.
+    if ($UseExisting) {
+        # Nothing to compare it with (the original may be gone or have moved on): it must open, pass its integrity check and be this version's schema.
+        Write-Host 'Checking the database that is already there...'
+        $copy = Invoke-Collector -Executable $collectorExe -Arguments @('--check-db', $targetFile)
+        if ($copy.ExitCode -ne 0 -or -not (Test-DatabaseReportHealthy $copy.Lines)) {
+            throw ("The database at $targetFile failed its health check:`n  " + ($copy.Lines -join "`n  "))
+        }
+    } else {
+        Write-Host 'Copying...'
+        foreach ($suffix in '', '-wal') {
+            $from = $currentFile + $suffix
+            if (Test-Path -LiteralPath $from) { Copy-Item -LiteralPath $from -Destination ($targetFile + $suffix) }
+        }
+        # The shared-memory file (-shm) is rebuilt by SQLite and must not be copied.
 
-    Write-Host 'Verifying the copy...'
-    $source = Invoke-Collector -Executable $collectorExe -Arguments @('--check-db', $currentFile)
-    $copy = Invoke-Collector -Executable $collectorExe -Arguments @('--check-db', $targetFile)
-    if ($source.ExitCode -ne 0 -or $copy.ExitCode -ne 0) {
-        throw ("A health check failed.`n  source: " + ($source.Lines -join ' | ') + "`n  copy:   " + ($copy.Lines -join ' | '))
+        Write-Host 'Verifying the copy...'
+        $source = Invoke-Collector -Executable $collectorExe -Arguments @('--check-db', $currentFile)
+        $copy = Invoke-Collector -Executable $collectorExe -Arguments @('--check-db', $targetFile)
+        if ($source.ExitCode -ne 0 -or $copy.ExitCode -ne 0) {
+            throw ("A health check failed.`n  source: " + ($source.Lines -join ' | ') + "`n  copy:   " + ($copy.Lines -join ' | '))
+        }
+        $comparison = Compare-DatabaseReports -Source $source.Lines -Copy $copy.Lines
+        if (-not $comparison.Identical) { throw ("The copy differs from the original:`n  " + ($comparison.Differences -join "`n  ")) }
+        if (-not (Test-DatabaseReportHealthy $copy.Lines)) { throw 'The copy failed its integrity check.' }
     }
-    $comparison = Compare-DatabaseReports -Source $source.Lines -Copy $copy.Lines
-    if (-not $comparison.Identical) { throw ("The copy differs from the original:`n  " + ($comparison.Differences -join "`n  ")) }
-    if (-not (Test-DatabaseReportHealthy $copy.Lines)) { throw 'The copy failed its integrity check.' }
     $copy.Lines | ForEach-Object { Write-Host "  $_" }
 
     Write-Host 'Switching the service to the new location...'

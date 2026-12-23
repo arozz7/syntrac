@@ -12,8 +12,9 @@ import { Findings } from './views/Findings';
 import { History } from './views/History';
 import { Overview } from './views/Overview';
 import { Processes } from './views/Processes';
+import { Settings } from './views/Settings';
 
-type ViewId = 'overview' | 'activity' | 'processes' | 'connections' | 'findings' | 'history' | 'ai';
+type ViewId = 'overview' | 'activity' | 'processes' | 'connections' | 'findings' | 'history' | 'ai' | 'settings';
 
 const VIEWS: Array<{ id: ViewId; nav: string; title: string }> = [
   { id: 'overview', nav: 'Overview', title: 'Workstation Overview' },
@@ -23,6 +24,7 @@ const VIEWS: Array<{ id: ViewId; nav: string; title: string }> = [
   { id: 'findings', nav: 'Findings', title: 'Findings' },
   { id: 'history', nav: 'History', title: 'History' },
   { id: 'ai', nav: 'AI help', title: 'AI help' },
+  { id: 'settings', nav: 'Settings', title: 'Settings' },
 ];
 
 const HEALTH_REFRESH_MS = 5000;
@@ -45,6 +47,8 @@ function CurrentView({ view }: { view: ViewId }) {
       return <History />;
     case 'ai':
       return <AiHelp />;
+    case 'settings':
+      return <Settings />;
   }
 }
 

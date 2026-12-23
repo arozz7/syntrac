@@ -101,6 +101,11 @@ impl<C: Clock + Send + Sync> Backend<C> {
         }
     }
 
+    /// Where the database is now (what the collector reported last, or what was remembered).
+    pub fn database_path(&self) -> std::path::PathBuf {
+        self.location.current()
+    }
+
     /// The summed range, from the cache when the collector has not rolled up another hour since it was read.
     fn cached_totals(
         &self,

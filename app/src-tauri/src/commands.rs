@@ -14,6 +14,7 @@ use tauri::State;
 
 use crate::activity::ActivityView;
 use crate::backend::{Backend, Data};
+use crate::data_move::{self, DataLocationView, MoveOutcome, MoveState, PowerShellRunner};
 use crate::health::HealthView;
 use crate::history::SystemHistoryView;
 use crate::history_findings::{FindingsView, ReviewView};
@@ -340,4 +341,38 @@ pub fn get_notifications_on(prefs: State<'_, PrefsHandle>) -> bool {
 pub fn set_notifications_on(app: tauri::AppHandle, prefs: State<'_, PrefsHandle>, on: bool) {
     prefs.set_notifications_on(on);
     crate::tray::refresh_notifications_item(&app, on);
+}
+
+/// The folder of the installed program (where its setup scripts are), or None when that cannot be told.
+fn program_folder() -> Option<std::path::PathBuf> {
+    std::env::current_exe().ok()?.parent().map(std::path::Path::to_path_buf)
+}
+
+/// Settings, "Data location": where the database is, how big, and the room left on its drive.
+#[tauri::command]
+pub async fn get_data_location(backend: State<'_, SharedBackend>) -> Result<DataLocationView, ()> {
+    let backend = Arc::clone(&backend);
+    let view = blocking(move || {
+        let database = backend.database_path();
+        let script = program_folder().and_then(|folder| data_move::locate_script(&folder));
+        data_move::data_location(&database, data_move::drive_free_bytes(&database), script.is_some())
+    })
+    .await;
+    view.ok_or(())
+}
+
+/// Checks a folder for the data (`dry_run`) or moves the database there. The real move asks Windows for administrator rights and
+/// can take minutes, so this runs off the UI thread and the page waits for it.
+#[tauri::command]
+pub async fn move_data(folder: String, dry_run: bool) -> Result<MoveOutcome, ()> {
+    let outcome = blocking(move || match program_folder().and_then(|folder| data_move::locate_script(&folder)) {
+        Some(script) => data_move::run_move(&PowerShellRunner { script }, &folder, dry_run),
+        None => MoveOutcome {
+            state: MoveState::Unavailable,
+            mode: None,
+            lines: vec!["Moving the data is only possible in an installed SYNTRAC.".into()],
+        },
+    })
+    .await;
+    outcome.ok_or(())
 }

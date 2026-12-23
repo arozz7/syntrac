@@ -9,6 +9,7 @@ pub mod autostart;
 pub mod autostart_registry;
 pub mod backend;
 pub mod commands;
+pub mod data_move;
 pub mod db_location;
 pub mod health;
 pub mod history;
@@ -125,6 +126,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_notifications_on,
+            commands::get_data_location,
+            commands::move_data,
             commands::set_notifications_on,
             ai_commands::get_ai_settings,
             ai_commands::set_ai_settings,
