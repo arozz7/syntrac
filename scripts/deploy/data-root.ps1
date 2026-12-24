@@ -90,6 +90,25 @@ function Test-DatabaseReportHealthy {
     return (@($Report) -contains 'integrity: ok')
 }
 
+# A database copied by hand, looked at quickly: `syntrac-service --db-schema <file>` opens it and reads its schema number. That proves it is a database of
+# this program (not a stray file, not from a newer version); it does not read every page the way --check-db does, which takes an hour on a large file
+# on a spinning disk. -LatestSchema is the newest schema the program can open (the second line of `--version`).
+function Test-DatabaseOpens {
+    param([int]$ExitCode, [string[]]$SchemaLines, $LatestSchema)
+    $found = $null
+    foreach ($line in @($SchemaLines)) { if ($line -match '^\s*schema:\s+v(\d+)\s*$') { $found = [int]$Matches[1]; break } }
+    if ($ExitCode -ne 0 -or $null -eq $found) {
+        return [pscustomobject]@{ Ok = $false; Schema = $found; Message = ('The file could not be opened as a SYNTRAC database: ' + (@($SchemaLines) -join ' ')) }
+    }
+    if ($null -eq $LatestSchema) {
+        return [pscustomobject]@{ Ok = $false; Schema = $found; Message = 'The installed program did not say which database schema it can open.' }
+    }
+    if ($found -gt [int]$LatestSchema) {
+        return [pscustomobject]@{ Ok = $false; Schema = $found; Message = "The database uses schema v$found, which is newer than this program understands (v$LatestSchema)." }
+    }
+    return [pscustomobject]@{ Ok = $true; Schema = $found; Message = "schema v$found" }
+}
+
 function Compare-DatabaseReports {
     param([string[]]$Source, [string[]]$Copy)
     $sourceFacts = @($Source | Select-Object -Skip 1)

@@ -336,8 +336,8 @@ minutes to load, and some servers give up waiting for their model after a fixed 
   refused), type the folder there (for example `D:\Syntrac`), press **Check the folder**, then **Move the data**; Windows asks for
   administrator permission. The database is copied and the copy proved identical before the collector is switched; if a step fails it is put
   back on the old one. Nothing is deleted: remove the old files yourself. If you already copied the database to `<folder>\data` by hand,
-  the check says so and the move only checks it and points the collector at it. Both can take a long time on a large database, because the
-  database is integrity-checked first. Without the page, from an administrator PowerShell:
+  the check says so and the move only opens it (its schema is read, which takes a moment) and points the collector at it. A move that copies
+  can take a long time on a large database, because the copy is integrity-checked on both sides. Without the page, from an administrator PowerShell:
   `scripts/deploy/move-data.ps1 -UserSid <your id> -NewDataDir D:\Syntrac -DryRun` first, then without `-DryRun` (add `-UseExisting` for a copy
   made by hand).
   **Do not edit `database-path.txt`** (in `%LOCALAPPDATA%\Syntrac`): it is only the app's memory of what the collector last reported, and is

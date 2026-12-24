@@ -24,5 +24,11 @@ and the service was stopped.
 - The app does not move anything itself and has no new way into the collector: moving needs administrator rights, so it goes through the Windows
   prompt, and the pipe gained no request.
 - No folder picker (no dialog plugin added); the folder is typed.
-- A check and a move each integrity-check the database first, which takes long on a multi-gigabyte file.
+- A check and a move that copy each integrity-check the database first, which takes long on a multi-gigabyte file. (0.9.1: a database already in the folder is only opened and its schema read.)
 - Not run here: the elevated move itself (it needs the prompt and changes the live service).
+
+## 0.9.1 follow-up: quick look at a database copied by hand
+- Found on the user's machine: the full integrity check of a 5.7 GB database on a spinning disk ran ~1 MB/s (about an hour), once for the check and again for the move, plus a third full read after the switch to count rows.
+- `scripts/deploy/data-root.ps1`: `Test-DatabaseOpens` (exit code, schema line, not newer than the program). Tests first in `data-root.tests.ps1` (six cases).
+- `scripts/deploy/move-data.ps1`: with `-UseExisting` the check is `--db-schema` (0.3 s on that database); the after-switch row count is skipped. Copying still uses the full check and compare.
+- Trade-off: the pages of a hand-copied database are not all read; `syntrac-service --check-db <file>` is the full check, and the service opens the file when it starts.

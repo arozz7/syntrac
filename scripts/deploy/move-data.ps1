@@ -78,16 +78,36 @@ if ($UseExisting) { $sourceBytes = 0 }
 $needed = [math]::Max($script:DefaultMinFreeBytes, 2 * $sourceBytes)
 Assert-DataRootAcceptable -DataRoot $NewDataDir -MinFreeBytes $needed
 
+# A database copied by hand is looked at quickly (opened, schema read): the full integrity check reads every page, about an hour on a large file on a spinning disk.
+function Test-ExistingDatabaseOpens {
+    param([string]$File)
+    $schema = Invoke-Collector -Executable $collectorExe -Arguments @('--db-schema', $File)
+    if (($schema.Lines -join ' ') -match 'unknown option .--db-schema') {
+        throw "$collectorExe is an older build that cannot read a database. Install the current build first, or pass -CollectorExecutable <path to a newer syntrac-service.exe>."
+    }
+    $latest = $null
+    foreach ($line in (Invoke-Collector -Executable $collectorExe -Arguments @('--version')).Lines) {
+        if ($line -match '^\s*schema:\s+v(\d+)\s*$') { $latest = [int]$Matches[1] }
+    }
+    $verdict = Test-DatabaseOpens -ExitCode $schema.ExitCode -SchemaLines $schema.Lines -LatestSchema $latest
+    if (-not $verdict.Ok) { throw "The database at $File cannot be used: $($verdict.Message)" }
+    return $verdict
+}
+
 Write-Host 'Checking the current database (read-only)...'
-if ($UseExisting) { $checked = $targetFile } else { $checked = $currentFile }
-$before = Invoke-Collector -Executable $collectorExe -Arguments @('--check-db', $checked)
-if (($before.Lines -join ' ') -match 'unknown option .--check-db') {
-    throw "$collectorExe is an older build that cannot check a database. Install the current build first (cargo build --release -p syntrac-service, then scripts/deploy/install-service.ps1 -UserSid <your SID>), or pass -CollectorExecutable <path to a newer syntrac-service.exe>."
+if ($UseExisting) {
+    $quick = Test-ExistingDatabaseOpens $targetFile
+    Write-Host "  $targetFile opens ($($quick.Message)). Its pages were not all read; run syntrac-service --check-db on it for the full check."
+} else {
+    $before = Invoke-Collector -Executable $collectorExe -Arguments @('--check-db', $currentFile)
+    if (($before.Lines -join ' ') -match 'unknown option .--check-db') {
+        throw "$collectorExe is an older build that cannot check a database. Install the current build first (cargo build --release -p syntrac-service, then scripts/deploy/install-service.ps1 -UserSid <your SID>), or pass -CollectorExecutable <path to a newer syntrac-service.exe>."
+    }
+    if ($before.ExitCode -ne 0 -or -not (Test-DatabaseReportHealthy $before.Lines)) {
+        throw ("The current database failed its health check, so it will not be copied:`n" + ($before.Lines -join "`n"))
+    }
+    $before.Lines | ForEach-Object { Write-Host "  $_" }
 }
-if ($before.ExitCode -ne 0 -or -not (Test-DatabaseReportHealthy $before.Lines)) {
-    throw ("The current database failed its health check, so it will not be copied:`n" + ($before.Lines -join "`n"))
-}
-$before.Lines | ForEach-Object { Write-Host "  $_" }
 
 Write-Host ''
 if ($UseExisting) {
@@ -119,12 +139,10 @@ try {
     Set-DataRootAcls -DataRoot $NewDataDir -UserSid $UserSid
 
     if ($UseExisting) {
-        # Nothing to compare it with (the original may be gone or have moved on): it must open, pass its integrity check and be this version's schema.
+        # Nothing to compare it with (the original may be gone or have moved on): it must open and be a schema this program understands.
         Write-Host 'Checking the database that is already there...'
-        $copy = Invoke-Collector -Executable $collectorExe -Arguments @('--check-db', $targetFile)
-        if ($copy.ExitCode -ne 0 -or -not (Test-DatabaseReportHealthy $copy.Lines)) {
-            throw ("The database at $targetFile failed its health check:`n  " + ($copy.Lines -join "`n  "))
-        }
+        $quick = Test-ExistingDatabaseOpens $targetFile
+        $copy = [pscustomobject]@{ Lines = [string[]]@("  $($quick.Message)") }
     } else {
         Write-Host 'Copying...'
         foreach ($suffix in '', '-wal') {
@@ -180,17 +198,18 @@ try {
     exit 1
 }
 
-# Writing again?
-Start-Sleep -Seconds 10
-$after = Invoke-Collector -Executable $collectorExe -Arguments @('--check-db', $targetFile)
-$eventsAfter = ($after.Lines | Where-Object { $_ -match '^table events ' } | ForEach-Object { [int64]($_ -split ' ')[2] } | Select-Object -First 1)
-$eventsCopied = ($copy.Lines | Where-Object { $_ -match '^table events ' } | ForEach-Object { [int64]($_ -split ' ')[2] } | Select-Object -First 1)
-
 Write-Host ''
 Write-Host 'Moved.' -ForegroundColor Green
 Write-Host "  New database:   $targetFile"
 Write-Host "  New logs:       $($target.Logs)"
-Write-Host "  Events: $eventsCopied copied, $eventsAfter now (the service is writing to the new database)"
+if (-not $UseExisting) {
+    # Writing again? Row counts before and after (this reads the whole file, which is why a database used as it is skips it).
+    Start-Sleep -Seconds 10
+    $after = Invoke-Collector -Executable $collectorExe -Arguments @('--check-db', $targetFile)
+    $eventsAfter = ($after.Lines | Where-Object { $_ -match '^table events ' } | ForEach-Object { [int64]($_ -split ' ')[2] } | Select-Object -First 1)
+    $eventsCopied = ($copy.Lines | Where-Object { $_ -match '^table events ' } | ForEach-Object { [int64]($_ -split ' ')[2] } | Select-Object -First 1)
+    Write-Host "  Events: $eventsCopied copied, $eventsAfter now (the service is writing to the new database)"
+}
 Write-Host "  Old config kept as: $configBackup"
 Write-Host ''
 Write-Host 'The old database was NOT deleted. When you are satisfied, you can free the space yourself:'

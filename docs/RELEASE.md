@@ -17,7 +17,7 @@ There is no hosted CI (it is billed per minute); everything is checked on the ma
 Releases so far: **v0.7.0** is the first with an installer. **v0.7.1** reads the database's schema quickly during an upgrade (`--db-schema`, in place of a
 full check that took minutes on a large database). **v0.8.0** quiets Findings on a new install and raises the database schema to 17, so an upgrade to it
 copies the data first (`docs/ALERTS-PLAN.md`, slice Q). **v0.8.1** fixes two faults found on the first upgrade to v0.8.0 (per-user
-services raised as new, and findings that nothing closed); same schema. v0.8.0 was never published: v0.8.1 takes its place. **v0.9.0** adds the Activity page, the memory card on the Overview and a Settings page that shows and moves the database's location (`scripts/deploy/move-data-from-app.ps1`, shipped in the installer); same schema (17).
+services raised as new, and findings that nothing closed); same schema. v0.8.0 was never published: v0.8.1 takes its place. **v0.9.0** adds the Activity page, the memory card on the Overview and a Settings page that shows and moves the database's location (`scripts/deploy/move-data-from-app.ps1`, shipped in the installer); same schema (17). **v0.9.1**: moving to a folder that already holds a database only opens it and reads its schema (was a full integrity check, about an hour on a spinning disk, run twice); no row-count re-check after the switch.
 
 ## Build it
 
