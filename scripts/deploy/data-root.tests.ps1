@@ -82,6 +82,15 @@ Assert-That 'its disk bus is unknown, which is not a reason to refuse it' ($fall
 Assert-That 'a drive that is not ready does not exist' (-not (ConvertTo-VolumeFactsFromDriveInfo -IsReady $false -DriveType 'Fixed' -FreeBytes 0).Exists)
 Assert-That 'a removable drive from the plain information is still refused' (-not (Test-DataRootChoice -DataRoot 'E:\Syntrac' -Volume (ConvertTo-VolumeFactsFromDriveInfo -IsReady $true -DriveType 'Removable' -FreeBytes 50GB) -MinFreeBytes 20GB).Ok)
 
+# --- the quick look at a database that was copied by hand (`syntrac-service --db-schema <file>`; the full check reads every page)
+Assert-That 'a readable schema no newer than the program is accepted' ((Test-DatabaseOpens -ExitCode 0 -SchemaLines @('schema:    v17') -LatestSchema 17).Ok)
+Assert-That 'an older schema is accepted (the service upgrades it when it starts)' ((Test-DatabaseOpens -ExitCode 0 -SchemaLines @('schema:    v9') -LatestSchema 17).Ok)
+$newer = Test-DatabaseOpens -ExitCode 0 -SchemaLines @('schema:    v18') -LatestSchema 17
+Assert-That 'a schema newer than the program is refused, saying so' (-not $newer.Ok -and $newer.Message -match 'newer')
+Assert-That 'a failed read is refused' (-not (Test-DatabaseOpens -ExitCode 1 -SchemaLines @('error: could not read the schema version of J:\x.db: file is not a database') -LatestSchema 17).Ok)
+Assert-That 'output with no schema line is refused even when the exit code is 0' (-not (Test-DatabaseOpens -ExitCode 0 -SchemaLines @('hello') -LatestSchema 17).Ok)
+Assert-That 'a program that did not report its own schema cannot vouch for the file' (-not (Test-DatabaseOpens -ExitCode 0 -SchemaLines @('schema:    v17') -LatestSchema $null).Ok)
+
 if ($script:failures -gt 0) { Write-Host "$($script:failures) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'data root helpers: all passed'
 exit 0

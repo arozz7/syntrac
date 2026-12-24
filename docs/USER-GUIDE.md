@@ -331,9 +331,17 @@ minutes to load, and some servers give up waiting for their model after a fixed 
   (program, remote address, port, bytes), DNS answers, CPU, memory, GPU and traffic samples, what each program's file is (signature,
   maker, version, SHA-256), how programs start, what is installed, and your decisions. The account names a program runs under contain
   your Windows user name; they are kept only in the local database.
-- **Where:** the default is `C:\ProgramData\Syntrac\data\syntrac.db`; logs are next to it, not inside it. To move it to another fixed
-  internal drive (USB, network and nearly full drives are refused), from an administrator PowerShell:
-  `scripts/deploy/move-data.ps1 -UserSid <your id> -NewDataDir D:\Syntrac -DryRun` first, then without `-DryRun`.
+- **Where:** the default is `C:\ProgramData\Syntrac\data\syntrac.db`; logs are next to it, not inside it. **Settings** shows where it is
+  now, how big it is and how much room the drive has. To move it to another fixed internal drive (USB, network and nearly full drives are
+  refused), type the folder there (for example `D:\Syntrac`), press **Check the folder**, then **Move the data**; Windows asks for
+  administrator permission. The database is copied and the copy proved identical before the collector is switched; if a step fails it is put
+  back on the old one. Nothing is deleted: remove the old files yourself. If you already copied the database to `<folder>\data` by hand,
+  the check says so and the move only opens it (its schema is read, which takes a moment) and points the collector at it. A move that copies
+  can take a long time on a large database, because the copy is integrity-checked on both sides. Without the page, from an administrator PowerShell:
+  `scripts/deploy/move-data.ps1 -UserSid <your id> -NewDataDir D:\Syntrac -DryRun` first, then without `-DryRun` (add `-UseExisting` for a copy
+  made by hand).
+  **Do not edit `database-path.txt`** (in `%LOCALAPPDATA%\Syntrac`): it is only the app's memory of what the collector last reported, and is
+  rewritten from it. The setting that counts is `database_path` in the collector's `service.toml`.
 - **Reading the data:** the database is readable by you (the account the service was installed for) and by administrators. Any program
   running as you could read it too; this is accepted for a personal tool, and [docs/THREAT-MODEL.md](THREAT-MODEL.md) says so.
 - **Checking a database:** `target\release\syntrac-service.exe --check-db <path>` reports the schema, integrity and rows per table,

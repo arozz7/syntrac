@@ -7,6 +7,7 @@ export * from './findingTypes';
 export * from './mapTypes';
 export * from './processTreeTypes';
 export * from './activityTypes';
+export * from './settingsTypes';
 
 /** What a data call produced. `state` decides which screen to show. */
 export type Data<T> =

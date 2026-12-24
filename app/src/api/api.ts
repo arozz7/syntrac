@@ -14,11 +14,13 @@ import type {
   ActivityView,
   ConnectionRowView,
   Data,
+  DataLocationView,
   DestinationHistoryView,
   DestinationOrder,
   DestinationsView,
   HealthView,
   KnownProgramsView,
+  MoveOutcome,
   NewDestinationsView,
   OwnersView,
   FindingDecision,
@@ -87,6 +89,10 @@ export interface Api {
   /** Asks the service to expect the programs of one review group, one by one (never the folder). Never throws. */
   confirmReviewPrograms(root: string, publisher: string | null): Promise<WriteOutcome>;
   /** Whether Windows notifications for new suspicious findings are on. The PROGRAM sends them (with or without a window); this is its switch. */
+  /** Where the database is; null when the program cannot be asked. */
+  dataLocation(): Promise<DataLocationView | null>;
+  /** Checks a folder for the data (`dryRun`), or moves the database there; the real move asks Windows for administrator rights. */
+  moveData(folder: string, dryRun: boolean): Promise<MoveOutcome>;
   notificationsOn(): Promise<boolean>;
   /** Switches the notifications (and the tray menu's check mark). Never throws. */
   setNotificationsOn(on: boolean): Promise<void>;
@@ -236,6 +242,20 @@ export const tauriApi: Api = {
   confirmReview: (root) => write('confirm_review', { root }),
   confirmReviewPrograms: (root, publisher) => write('confirm_review_programs', { root, publisher }),
   removeExpectation: (id) => write('remove_expectation', { id }),
+  dataLocation: async () => {
+    try {
+      return await invoke<DataLocationView>('get_data_location');
+    } catch {
+      return null;
+    }
+  },
+  moveData: async (folder, dryRun) => {
+    try {
+      return await invoke<MoveOutcome>('move_data', { folder, dryRun });
+    } catch {
+      return { state: 'failed', mode: null, lines: ['The program could not be asked to move the data.'] };
+    }
+  },
   // On when the program cannot be asked: the default, and the safe side (a missed alert is worse than an extra one).
   notificationsOn: async () => {
     try {

@@ -57,6 +57,16 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'Activity' }).getAttribute('aria-current')).toBe('page');
   });
 
+  it('has a Settings view where the data location is shown', async () => {
+    show();
+    await screen.findByText('chrome.exe');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }));
+
+    expect(await screen.findByRole('region', { name: 'Data location' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('Settings');
+  });
+
   it('shows how many findings are open next to Findings in the sidebar, and nothing when there are none', async () => {
     const api = makeFakeApi();
     render(

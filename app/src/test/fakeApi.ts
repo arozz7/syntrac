@@ -3,6 +3,7 @@ import type { Api } from '../api/api';
 import { fakeAiApi } from './fakeAi';
 import type { Data, OwnerDataOutcome, WriteOutcome } from '../api/types';
 import { activityView } from './fakeActivity';
+import { dataLocationView, moveOutcome } from './fakeSettings';
 import { findingsView, reviewView } from './fakeFindings';
 import { NOW, connectionRow, health, overview, processRow, systemHistory } from './fakeHome';
 import {
@@ -24,6 +25,7 @@ export * from './fakeFindings';
 export * from './fakeTree';
 export * from './fakeMap';
 export * from './fakeActivity';
+export * from './fakeSettings';
 
 const ok = <T>(data: T): Data<T> => ({ state: 'ok', data });
 
@@ -33,6 +35,8 @@ export function makeFakeApi(overrides: Partial<Api> = {}): Api & { [K in keyof A
     health: vi.fn(async () => health()),
     overview: vi.fn(async () => ok(overview())),
     activity: vi.fn(async () => ok(activityView())),
+    dataLocation: vi.fn(async () => dataLocationView()),
+    moveData: vi.fn(async () => moveOutcome()),
     systemHistory: vi.fn(async () => ok(systemHistory())),
     ownerDataStatus: vi.fn(async (): Promise<OwnerDataOutcome> => ({
       ok: true,
