@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { useApi } from '../api/ApiContext';
 import type { DataLocationView, MoveMode, MoveOutcome } from '../api/types';
 import { formatBytes } from '../format';
+import { useMoveProgress } from '../hooks/useMoveProgress';
 import { usePolled } from '../hooks/usePolled';
+import { MoveProgress } from './MoveProgress';
 import '../theme/settings.css';
 
 const REFRESH_MS = 5000;
@@ -65,6 +67,7 @@ function DataLocation() {
     setCheckedFolder(dryRun && result.state === 'checked' ? folder : null);
   };
 
+  const { progress, elapsedSeconds } = useMoveProgress(busy !== null);
   const canMove = checkedFolder !== null && checkedFolder === folder && busy === null;
 
   return (
@@ -117,11 +120,11 @@ function DataLocation() {
             </button>
           </div>
           {busy === 'move' && (
-            <p role="status">
-              Waiting for the administrator prompt, then moving. This can take several minutes for a large database:
-              keep this window open.
+            <p className="muted">
+              Windows asks for administrator permission first, then the move starts. Keep this window open.
             </p>
           )}
+          {busy !== null && <MoveProgress progress={progress} elapsedSeconds={elapsedSeconds} />}
           {canMove && outcome?.state === 'checked' && (
             <p>{describeMode(outcome.mode, checkedFolder, location.databaseBytes)}</p>
           )}

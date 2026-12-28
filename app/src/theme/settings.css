@@ -26,3 +26,52 @@
   background: var(--color-surface-alt);
   border-radius: var(--radius-control);
 }
+
+.settings__progress {
+  margin: 0.75rem 0;
+}
+
+.settings__progress-label {
+  margin: 0 0 0.35rem;
+  font-weight: 600;
+}
+
+.settings__bar {
+  height: 0.6rem;
+  overflow: hidden;
+  background: var(--color-surface-alt);
+  border-radius: var(--radius-control);
+}
+
+.settings__bar-fill {
+  height: 100%;
+  background: var(--color-accent);
+  transition: width 0.4s ease;
+}
+
+/* No size to measure against: a bar that moves, so the page is seen to be alive. */
+.settings__bar--unknown {
+  background: linear-gradient(
+    90deg,
+    var(--color-surface-alt) 0%,
+    var(--color-accent) 50%,
+    var(--color-surface-alt) 100%
+  );
+  background-size: 200% 100%;
+  animation: settings-bar-slide 1.6s linear infinite;
+}
+
+@keyframes settings-bar-slide {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings__bar--unknown {
+    animation: none;
+  }
+}

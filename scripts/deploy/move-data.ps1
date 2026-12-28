@@ -29,6 +29,8 @@ param(
     [string]$CollectorExecutable,
     # The database was already copied to <NewDataDir>\data by hand: check it and point the service at it, copying nothing.
     [switch]$UseExisting,
+    # The Settings page reads this small file to show what step the move is on and how far it has got (see Write-MoveProgress).
+    [string]$ProgressFile,
     [switch]$DryRun
 )
 
@@ -78,6 +80,17 @@ if ($UseExisting) { $sourceBytes = 0 }
 $needed = [math]::Max($script:DefaultMinFreeBytes, 2 * $sourceBytes)
 Assert-DataRootAcceptable -DataRoot $NewDataDir -MinFreeBytes $needed
 
+# The database file and its write-ahead log, in bytes: what a check has to read and what a copy has to move.
+function Get-DatabaseBytes {
+    param([string]$File)
+    $bytes = [int64]0
+    foreach ($suffix in '', '-wal') {
+        $item = Get-Item -LiteralPath ($File + $suffix) -ErrorAction SilentlyContinue
+        if ($item) { $bytes += $item.Length }
+    }
+    return $bytes
+}
+
 # A database copied by hand is looked at quickly (opened, schema read): the full integrity check reads every page, about an hour on a large file on a spinning disk.
 function Test-ExistingDatabaseOpens {
     param([string]$File)
@@ -96,10 +109,13 @@ function Test-ExistingDatabaseOpens {
 
 Write-Host 'Checking the current database (read-only)...'
 if ($UseExisting) {
+    Write-MoveProgress -File $ProgressFile -Label 'Opening the database'
     $quick = Test-ExistingDatabaseOpens $targetFile
     Write-Host "  $targetFile opens ($($quick.Message)). Its pages were not all read; run syntrac-service --check-db on it for the full check."
 } else {
-    $before = Invoke-Collector -Executable $collectorExe -Arguments @('--check-db', $currentFile)
+    $currentBytes = Get-DatabaseBytes $currentFile
+    $before = Invoke-CollectorWithProgress -Executable $collectorExe -Arguments @('--check-db', $currentFile) `
+        -ProgressFile $ProgressFile -Label 'Checking the current database' -TotalBytes $currentBytes
     if (($before.Lines -join ' ') -match 'unknown option .--check-db') {
         throw "$collectorExe is an older build that cannot check a database. Install the current build first (cargo build --release -p syntrac-service, then scripts/deploy/install-service.ps1 -UserSid <your SID>), or pass -CollectorExecutable <path to a newer syntrac-service.exe>."
     }
@@ -130,12 +146,14 @@ try {
     $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if ($service -and $service.Status -ne 'Stopped') {
         Write-Host 'Stopping the service...'
+        Write-MoveProgress -File $ProgressFile -Label 'Stopping the service'
         Stop-Service -Name $ServiceName -Force
         if (-not (Wait-ServiceState -Name $ServiceName -State 'Stopped' -Seconds 90)) { throw 'The service did not stop within 90 seconds.' }
         $serviceStopped = $true
     }
 
     Write-Host 'Preparing the new folder and its permissions...'
+    Write-MoveProgress -File $ProgressFile -Label 'Preparing the new folder'
     Set-DataRootAcls -DataRoot $NewDataDir -UserSid $UserSid
 
     if ($UseExisting) {
@@ -145,15 +163,22 @@ try {
         $copy = [pscustomobject]@{ Lines = [string[]]@("  $($quick.Message)") }
     } else {
         Write-Host 'Copying...'
+        $copyBytes = Get-DatabaseBytes $currentFile
+        $copiedBytes = [int64]0
         foreach ($suffix in '', '-wal') {
             $from = $currentFile + $suffix
-            if (Test-Path -LiteralPath $from) { Copy-Item -LiteralPath $from -Destination ($targetFile + $suffix) }
+            if (Test-Path -LiteralPath $from) {
+                $copiedBytes += Copy-FileWithProgress -From $from -To ($targetFile + $suffix) -ProgressFile $ProgressFile `
+                    -Label 'Copying the database' -DoneBefore $copiedBytes -TotalBytes $copyBytes
+            }
         }
         # The shared-memory file (-shm) is rebuilt by SQLite and must not be copied.
 
         Write-Host 'Verifying the copy...'
-        $source = Invoke-Collector -Executable $collectorExe -Arguments @('--check-db', $currentFile)
-        $copy = Invoke-Collector -Executable $collectorExe -Arguments @('--check-db', $targetFile)
+        $source = Invoke-CollectorWithProgress -Executable $collectorExe -Arguments @('--check-db', $currentFile) `
+            -ProgressFile $ProgressFile -Label 'Checking the original (1 of 2)' -TotalBytes (Get-DatabaseBytes $currentFile)
+        $copy = Invoke-CollectorWithProgress -Executable $collectorExe -Arguments @('--check-db', $targetFile) `
+            -ProgressFile $ProgressFile -Label 'Checking the copy (2 of 2)' -TotalBytes (Get-DatabaseBytes $targetFile)
         if ($source.ExitCode -ne 0 -or $copy.ExitCode -ne 0) {
             throw ("A health check failed.`n  source: " + ($source.Lines -join ' | ') + "`n  copy:   " + ($copy.Lines -join ' | '))
         }
@@ -164,6 +189,7 @@ try {
     $copy.Lines | ForEach-Object { Write-Host "  $_" }
 
     Write-Host 'Switching the service to the new location...'
+    Write-MoveProgress -File $ProgressFile -Label 'Switching the service to the new location'
     $configBackup = "$configFile.bak-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
     Copy-Item -LiteralPath $configFile -Destination $configBackup
     $newConfig = Set-ConfigPaths -ConfigText $configText -Database $target.Database -Logs $target.Logs
@@ -176,6 +202,7 @@ try {
     }
 
     Write-Host 'Waiting for the service to report the new database...'
+    Write-MoveProgress -File $ProgressFile -Label 'Waiting for the service to start on the new database'
     $reported = $false
     $deadline = (Get-Date).AddSeconds(60)
     while ((Get-Date) -lt $deadline -and -not $reported) {
@@ -205,7 +232,8 @@ Write-Host "  New logs:       $($target.Logs)"
 if (-not $UseExisting) {
     # Writing again? Row counts before and after (this reads the whole file, which is why a database used as it is skips it).
     Start-Sleep -Seconds 10
-    $after = Invoke-Collector -Executable $collectorExe -Arguments @('--check-db', $targetFile)
+    $after = Invoke-CollectorWithProgress -Executable $collectorExe -Arguments @('--check-db', $targetFile) `
+        -ProgressFile $ProgressFile -Label 'Counting the rows in the new database' -TotalBytes (Get-DatabaseBytes $targetFile)
     $eventsAfter = ($after.Lines | Where-Object { $_ -match '^table events ' } | ForEach-Object { [int64]($_ -split ' ')[2] } | Select-Object -First 1)
     $eventsCopied = ($copy.Lines | Where-Object { $_ -match '^table events ' } | ForEach-Object { [int64]($_ -split ' ')[2] } | Select-Object -First 1)
     Write-Host "  Events: $eventsCopied copied, $eventsAfter now (the service is writing to the new database)"

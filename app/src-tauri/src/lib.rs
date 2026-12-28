@@ -128,6 +128,7 @@ pub fn run() {
             commands::get_notifications_on,
             commands::get_data_location,
             commands::move_data,
+            commands::move_progress,
             commands::set_notifications_on,
             ai_commands::get_ai_settings,
             ai_commands::set_ai_settings,

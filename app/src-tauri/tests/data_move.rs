@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use syntrac_app_lib::data_move::{
-    data_location, locate_script, run_move, target_folder, MoveMode, MoveOutcome, MoveRunner, MoveState,
+    data_location, locate_script, progress_file, read_progress, run_move, target_folder, MoveMode, MoveOutcome,
+    MoveRunner, MoveState,
 };
 
 /// Remembers what it was asked and answers with a fixed outcome.
@@ -147,4 +148,60 @@ fn the_move_script_is_found_next_to_the_installed_program_and_nowhere_else() {
     std::fs::write(&script, "# stand-in").unwrap();
     assert_eq!(locate_script(dir.path()), Some(script));
     assert!(Path::new(&locate_script(dir.path()).unwrap()).is_absolute());
+}
+
+#[test]
+fn progress_is_read_from_what_the_script_wrote() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("progress.json");
+    std::fs::write(&file, r#"{"label":"Copying the database","done":512,"total":2048,"estimate":false}"#).unwrap();
+
+    let progress = read_progress(&file).unwrap();
+
+    assert_eq!(progress.label, "Copying the database");
+    assert_eq!((progress.done_bytes, progress.total_bytes, progress.estimate), (512, 2048, false));
+}
+
+#[test]
+fn progress_written_with_a_byte_order_mark_and_without_a_size_is_still_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("progress.json");
+    std::fs::write(&file, "\u{feff}{\"label\":\"Stopping the service\",\"done\":0,\"total\":0}").unwrap();
+
+    let progress = read_progress(&file).unwrap();
+
+    assert_eq!(progress.label, "Stopping the service");
+    assert_eq!(progress.total_bytes, 0);
+    assert!(!progress.estimate, "no estimate unless the script says so");
+}
+
+#[test]
+fn no_progress_yet_is_not_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(read_progress(&dir.path().join("missing.json")), None);
+
+    let garbled = dir.path().join("garbled.json");
+    std::fs::write(&garbled, "{\"label\":\"Copy").unwrap();
+    assert_eq!(read_progress(&garbled), None, "a half-written file is waited out, not shown");
+    std::fs::write(&garbled, "").unwrap();
+    assert_eq!(read_progress(&garbled), None);
+}
+
+#[test]
+fn the_page_sees_progress_with_camel_case_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("progress.json");
+    std::fs::write(&file, r#"{"label":"Checking","done":1,"total":2,"estimate":true}"#).unwrap();
+
+    let json = serde_json::to_value(read_progress(&file).unwrap()).unwrap();
+
+    assert_eq!(json, serde_json::json!({"label": "Checking", "doneBytes": 1, "totalBytes": 2, "estimate": true}));
+}
+
+#[test]
+fn the_progress_file_is_in_the_temporary_folder_and_the_same_every_time_in_one_run_of_the_program() {
+    let file = progress_file();
+    assert_eq!(file, progress_file());
+    assert!(file.starts_with(std::env::temp_dir()));
+    assert!(file.file_name().unwrap().to_string_lossy().contains(&std::process::id().to_string()));
 }

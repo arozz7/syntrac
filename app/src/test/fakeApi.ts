@@ -37,6 +37,7 @@ export function makeFakeApi(overrides: Partial<Api> = {}): Api & { [K in keyof A
     activity: vi.fn(async () => ok(activityView())),
     dataLocation: vi.fn(async () => dataLocationView()),
     moveData: vi.fn(async () => moveOutcome()),
+    moveProgress: vi.fn(async () => null),
     systemHistory: vi.fn(async () => ok(systemHistory())),
     ownerDataStatus: vi.fn(async (): Promise<OwnerDataOutcome> => ({
       ok: true,

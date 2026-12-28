@@ -340,6 +340,9 @@ minutes to load, and some servers give up waiting for their model after a fixed 
   can take a long time on a large database, because the copy is integrity-checked on both sides. Without the page, from an administrator PowerShell:
   `scripts/deploy/move-data.ps1 -UserSid <your id> -NewDataDir D:\Syntrac -DryRun` first, then without `-DryRun` (add `-UseExisting` for a copy
   made by hand).
+  While a check or move runs, the page shows the step it is on, a bar, and the time so far. A copy is exact (bytes copied of bytes in the
+  database). The integrity check says nothing until it ends, so its bar is a measured guess ("about 40%": bytes read so far against the
+  size of the file); on a spinning disk it moves in jumps and can stand still for minutes. That is slow, not stuck.
   **Do not edit `database-path.txt`** (in `%LOCALAPPDATA%\Syntrac`): it is only the app's memory of what the collector last reported, and is
   rewritten from it. The setting that counts is `database_path` in the collector's `service.toml`.
 - **Reading the data:** the database is readable by you (the account the service was installed for) and by administrators. Any program

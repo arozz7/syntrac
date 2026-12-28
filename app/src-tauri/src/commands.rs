@@ -14,7 +14,7 @@ use tauri::State;
 
 use crate::activity::ActivityView;
 use crate::backend::{Backend, Data};
-use crate::data_move::{self, DataLocationView, MoveOutcome, MoveState, PowerShellRunner};
+use crate::data_move::{self, DataLocationView, MoveOutcome, MoveProgress, MoveState, PowerShellRunner};
 use crate::health::HealthView;
 use crate::history::SystemHistoryView;
 use crate::history_findings::{FindingsView, ReviewView};
@@ -359,6 +359,13 @@ pub async fn get_data_location(backend: State<'_, SharedBackend>) -> Result<Data
     })
     .await;
     view.ok_or(())
+}
+
+/// Where a running check or move has got to (the step, and how many bytes of its work are done); None before the script has said.
+#[tauri::command]
+pub async fn move_progress() -> Result<Option<MoveProgress>, ()> {
+    let progress = blocking(|| data_move::read_progress(&data_move::progress_file())).await;
+    progress.ok_or(())
 }
 
 /// Checks a folder for the data (`dry_run`) or moves the database there. The real move asks Windows for administrator rights and

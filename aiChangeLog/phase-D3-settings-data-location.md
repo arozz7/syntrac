@@ -32,3 +32,12 @@ and the service was stopped.
 - `scripts/deploy/data-root.ps1`: `Test-DatabaseOpens` (exit code, schema line, not newer than the program). Tests first in `data-root.tests.ps1` (six cases).
 - `scripts/deploy/move-data.ps1`: with `-UseExisting` the check is `--db-schema` (0.3 s on that database); the after-switch row count is skipped. Copying still uses the full check and compare.
 - Trade-off: the pages of a hand-copied database are not all read; `syntrac-service --check-db <file>` is the full check, and the service opens the file when it starts.
+
+## 0.9.2: progress while a check or move runs
+- Found on the user's machine: a check of a 6.2 GB database on a spinning disk ran for hours with nothing on the page to say it was working.
+- Script: `Write-MoveProgress` (a small JSON file written whole and moved into place), `Invoke-CollectorWithProgress` (the collector's own run, its
+  progress measured from outside as bytes read against the file size, capped below 100%) and `Copy-FileWithProgress` (exact bytes) in
+  `scripts/deploy/data-root.ps1`, tests first in `data-root.tests.ps1`. `move-data.ps1` takes `-ProgressFile` and names each step; the wrapper passes it on.
+- App: `data_move::{MoveProgress, progress_file, read_progress}` and the `move_progress` command (a missing or half-written file is "nothing yet"); the
+  runner clears the file before and after a run. Page: `MoveProgress` (step, bar, percent, bytes, time so far, a reassurance after two minutes),
+  `useMoveProgress` (reads every 1.5 s, starts from nothing each run). No new pipe request; the app only reads a file the script wrote.

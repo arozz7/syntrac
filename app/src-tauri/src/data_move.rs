@@ -157,6 +157,33 @@ pub fn run_move(runner: &dyn MoveRunner, folder_text: &str, dry_run: bool) -> Mo
     outcome
 }
 
+/// How far a running check or move has got, as the script last wrote it. The script rewrites one small file; the page reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveProgress {
+    /// What it is doing now, for example "Copying the database".
+    pub label: String,
+    #[serde(alias = "done")]
+    pub done_bytes: u64,
+    /// 0 when the size of the step's work is not known.
+    #[serde(alias = "total")]
+    pub total_bytes: u64,
+    /// True when `done_bytes` is a guess: the integrity check says nothing until it ends, so the script measures what it has read.
+    #[serde(default)]
+    pub estimate: bool,
+}
+
+/// The file the script reports progress in: in the temporary folder, named for this run of the program, so two programs never share one.
+pub fn progress_file() -> PathBuf {
+    std::env::temp_dir().join(format!("syntrac-move-progress-{}.json", std::process::id()))
+}
+
+/// What the script has reported so far; None when it has not yet, or the file is being rewritten (a half-written file is waited out).
+pub fn read_progress(path: &Path) -> Option<MoveProgress> {
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
+}
+
 /// What the wrapper script writes for the app to read.
 #[derive(Deserialize)]
 struct ScriptResult {
@@ -179,6 +206,8 @@ impl MoveRunner for PowerShellRunner {
             .map(|since| since.as_nanos())
             .unwrap_or_default();
         let result_file = std::env::temp_dir().join(format!("syntrac-move-{}-{stamp}.json", std::process::id()));
+        let progress = progress_file();
+        let _ = std::fs::remove_file(&progress);
         let mut command = Command::new("powershell.exe");
         command
             .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
@@ -186,7 +215,9 @@ impl MoveRunner for PowerShellRunner {
             .arg("-NewDataDir")
             .arg(folder)
             .arg("-ResultFile")
-            .arg(&result_file);
+            .arg(&result_file)
+            .arg("-ProgressFile")
+            .arg(&progress);
         if mode == MoveMode::UseExisting {
             command.arg("-UseExisting");
         }
@@ -197,6 +228,7 @@ impl MoveRunner for PowerShellRunner {
         let started = command.output();
         let text = std::fs::read_to_string(&result_file);
         let _ = std::fs::remove_file(&result_file);
+        let _ = std::fs::remove_file(&progress);
         match (
             started,
             text.ok().and_then(|text| serde_json::from_str::<ScriptResult>(text.trim_start_matches('\u{feff}')).ok()),

@@ -109,6 +109,76 @@ function Test-DatabaseOpens {
     return [pscustomobject]@{ Ok = $true; Schema = $found; Message = "schema v$found" }
 }
 
+# --- progress for the Settings page. The page runs this script and, while it works, reads a small JSON file:
+#     {"label": "...", "done": bytes, "total": bytes, "estimate": true|false}. Written whole and moved into place, so the page never
+#     reads half of it. It is a courtesy: a file that cannot be written is skipped, never a reason to stop a move.
+function Write-MoveProgress {
+    param([string]$File, [string]$Label, [int64]$Done = 0, [int64]$Total = 0, [bool]$Estimate = $false)
+    if (-not $File) { return }
+    try {
+        $json = ConvertTo-Json -Compress -InputObject ([ordered]@{ label = $Label; done = $Done; total = $Total; estimate = $Estimate })
+        $part = $File + '.tmp'
+        [IO.File]::WriteAllText($part, $json, (New-Object Text.UTF8Encoding $false))
+        Move-Item -LiteralPath $part -Destination $File -Force
+    } catch { }
+}
+
+# Runs the collector like Invoke-Collector (same answer: ExitCode and Lines) but writes progress while it works. The integrity check says
+# nothing until it ends, so the estimate is how many bytes the process has read so far against the size of the file it is reading: about
+# once each page, so near the truth, though a spinning disk makes it jump. Never above 99% until the process is done.
+function Invoke-CollectorWithProgress {
+    param([string]$Executable, [string[]]$Arguments, [string]$ProgressFile, [string]$Label, [int64]$TotalBytes)
+    $stamp = [guid]::NewGuid().ToString('N')
+    $outFile = Join-Path ([IO.Path]::GetTempPath()) "syntrac-run-$stamp.out"
+    $errFile = Join-Path ([IO.Path]::GetTempPath()) "syntrac-run-$stamp.err"
+    # Each argument as one Windows command-line word: quotes inside it escaped, backslashes before a quote or the end doubled.
+    $quoted = @($Arguments | ForEach-Object { '"' + (($_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' })
+    try {
+        Write-MoveProgress -File $ProgressFile -Label $Label -Done 0 -Total $TotalBytes -Estimate $true
+        $process = Start-Process -FilePath $Executable -ArgumentList $quoted -NoNewWindow -PassThru `
+            -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+        $null = $process.Handle   # keeps the exit code readable after the process ends
+        while (-not $process.WaitForExit(1000)) {
+            $info = Get-CimInstance Win32_Process -Filter "ProcessId = $($process.Id)" -ErrorAction SilentlyContinue
+            $done = if ($info) { [int64][math]::Min([double]$info.ReadTransferCount, [double]$TotalBytes * 0.99) } else { 0 }
+            Write-MoveProgress -File $ProgressFile -Label $Label -Done $done -Total $TotalBytes -Estimate $true
+        }
+        $process.WaitForExit()
+        $lines = @()
+        foreach ($file in $outFile, $errFile) {
+            if (Test-Path -LiteralPath $file) { $lines += @(Get-Content -LiteralPath $file | ForEach-Object { "$_" }) }
+        }
+        return [pscustomobject]@{ ExitCode = $process.ExitCode; Lines = [string[]]$lines }
+    } finally {
+        Remove-Item -LiteralPath $outFile, $errFile -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Copies one file in blocks and reports the bytes copied so far (-DoneBefore: bytes of the files copied before this one, -TotalBytes: all of them).
+# Returns the bytes this file came to. The original is only read.
+function Copy-FileWithProgress {
+    param([string]$From, [string]$To, [string]$ProgressFile, [string]$Label, [int64]$DoneBefore, [int64]$TotalBytes)
+    $buffer = New-Object byte[] (4MB)
+    $copied = [int64]0
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $in = [IO.File]::Open($From, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try {
+        $out = [IO.File]::Open($To, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try {
+            while (($count = $in.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                $out.Write($buffer, 0, $count)
+                $copied += $count
+                if ($clock.ElapsedMilliseconds -ge 1000) {
+                    Write-MoveProgress -File $ProgressFile -Label $Label -Done ($DoneBefore + $copied) -Total $TotalBytes
+                    $clock.Restart()
+                }
+            }
+            $out.Flush()
+        } finally { $out.Dispose() }
+    } finally { $in.Dispose() }
+    return $copied
+}
+
 function Compare-DatabaseReports {
     param([string[]]$Source, [string[]]$Copy)
     $sourceFacts = @($Source | Select-Object -Skip 1)

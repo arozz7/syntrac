@@ -15,6 +15,7 @@ import type {
   ConnectionRowView,
   Data,
   DataLocationView,
+  MoveProgress,
   DestinationHistoryView,
   DestinationOrder,
   DestinationsView,
@@ -93,6 +94,8 @@ export interface Api {
   dataLocation(): Promise<DataLocationView | null>;
   /** Checks a folder for the data (`dryRun`), or moves the database there; the real move asks Windows for administrator rights. */
   moveData(folder: string, dryRun: boolean): Promise<MoveOutcome>;
+  /** Where a running check or move has got to; null when it has not said yet (or nothing is running). */
+  moveProgress(): Promise<MoveProgress | null>;
   notificationsOn(): Promise<boolean>;
   /** Switches the notifications (and the tray menu's check mark). Never throws. */
   setNotificationsOn(on: boolean): Promise<void>;
@@ -254,6 +257,13 @@ export const tauriApi: Api = {
       return await invoke<MoveOutcome>('move_data', { folder, dryRun });
     } catch {
       return { state: 'failed', mode: null, lines: ['The program could not be asked to move the data.'] };
+    }
+  },
+  moveProgress: async () => {
+    try {
+      return await invoke<MoveProgress | null>('move_progress');
+    } catch {
+      return null;
     }
   },
   // On when the program cannot be asked: the default, and the safe side (a missed alert is worse than an extra one).

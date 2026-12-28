@@ -1,6 +1,6 @@
 # Run by the app's Settings page ("Data location"). Compatible with Windows PowerShell 5.1.
 #
-#   move-data-from-app.ps1 -NewDataDir D:\Syntrac -ResultFile <file> [-UseExisting] [-DryRun]
+#   move-data-from-app.ps1 -NewDataDir D:\Syntrac -ResultFile <file> [-ProgressFile <file>] [-UseExisting] [-DryRun]
 #
 # Runs move-data.ps1 for the signed-in user and writes what happened to -ResultFile as JSON: {"state": "...", "lines": ["..."]}.
 #   -DryRun   checks only (nothing changes, no administrator rights needed): state "checked"
@@ -10,6 +10,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$NewDataDir,
     [Parameter(Mandatory = $true)][string]$ResultFile,
+    # Where the move says what step it is on and how far it has got; the page reads it while this runs.
+    [string]$ProgressFile,
     [switch]$UseExisting,
     [switch]$DryRun
 )
@@ -46,6 +48,7 @@ try {
     if ($DryRun) {
         $arguments = @{ UserSid = $sid; NewDataDir = $NewDataDir; DryRun = $true }
         if ($UseExisting) { $arguments.UseExisting = $true }
+        if ($ProgressFile) { $arguments.ProgressFile = $ProgressFile }
         $global:LASTEXITCODE = 0
         $output = @(& $mover @arguments *>&1 | ForEach-Object { "$_" })
         if ($LASTEXITCODE -ne 0) { Write-Result 'failed' $output } else { Write-Result 'checked' $output }
@@ -56,6 +59,7 @@ try {
     $log = Join-Path ([IO.Path]::GetTempPath()) ("syntrac-move-log-{0}.txt" -f [guid]::NewGuid().ToString('N'))
     $call = "& $(ConvertTo-SingleQuoted $mover) -UserSid $(ConvertTo-SingleQuoted $sid) -NewDataDir $(ConvertTo-SingleQuoted $NewDataDir)"
     if ($UseExisting) { $call += ' -UseExisting' }
+    if ($ProgressFile) { $call += " -ProgressFile $(ConvertTo-SingleQuoted $ProgressFile)" }
     $inner = "try { $call *> $(ConvertTo-SingleQuoted $log) } catch { `$_ | Out-File -Append -FilePath $(ConvertTo-SingleQuoted $log) }; exit `$LASTEXITCODE"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))
     try {

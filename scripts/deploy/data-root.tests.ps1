@@ -91,6 +91,43 @@ Assert-That 'a failed read is refused' (-not (Test-DatabaseOpens -ExitCode 1 -Sc
 Assert-That 'output with no schema line is refused even when the exit code is 0' (-not (Test-DatabaseOpens -ExitCode 0 -SchemaLines @('hello') -LatestSchema 17).Ok)
 Assert-That 'a program that did not report its own schema cannot vouch for the file' (-not (Test-DatabaseOpens -ExitCode 0 -SchemaLines @('schema:    v17') -LatestSchema $null).Ok)
 
+# --- progress the page shows (a small JSON file the script rewrites; the app only reads it)
+$progressFile = Join-Path ([IO.Path]::GetTempPath()) ("syntrac-progress-test-{0}.json" -f [guid]::NewGuid().ToString('N'))
+Write-MoveProgress -File $progressFile -Label 'Copying the database' -Done 512 -Total 2048
+$written = Get-Content -LiteralPath $progressFile -Raw | ConvertFrom-Json
+Assert-That 'progress is written as label, bytes done, bytes total' ($written.label -eq 'Copying the database' -and $written.done -eq 512 -and $written.total -eq 2048)
+Assert-That 'progress says whether the number is only an estimate' ($written.estimate -eq $false)
+Write-MoveProgress -File $progressFile -Label 'Checking' -Done 1 -Total 2 -Estimate $true
+Assert-That 'a later write replaces the earlier one' ((Get-Content -LiteralPath $progressFile -Raw | ConvertFrom-Json).estimate -eq $true)
+Assert-That 'no half-written temporary file is left behind' (-not (Test-Path -LiteralPath ($progressFile + '.tmp')))
+Remove-Item -LiteralPath $progressFile -Force
+Write-MoveProgress -File '' -Label 'Nothing to write to'
+Write-MoveProgress -File 'Z:\no\such\folder\progress.json' -Label 'An unwritable place'
+Assert-That 'with no file, or one that cannot be written, progress is skipped without an error' $true
+
+# --- a collector run whose own progress is read from outside (the integrity check prints nothing until it ends)
+$shell = (Get-Command powershell.exe).Source
+$runFile = Join-Path ([IO.Path]::GetTempPath()) ("syntrac-run-test-{0}.json" -f [guid]::NewGuid().ToString('N'))
+$run = Invoke-CollectorWithProgress -Executable $shell -Arguments @('-NoProfile', '-Command', 'Write-Output "line one"; [Console]::Error.WriteLine("line two"); Start-Sleep -Milliseconds 1500; exit 3') `
+    -ProgressFile $runFile -Label 'Checking the database' -TotalBytes 1000
+Assert-That 'the exit code comes back as it does from a plain run' ($run.ExitCode -eq 3)
+Assert-That 'both output streams come back as lines' ((@($run.Lines) -contains 'line one') -and (@($run.Lines) -contains 'line two'))
+Assert-That 'while it ran, progress was written as an estimate against the size given' ((Test-Path -LiteralPath $runFile) -and ((Get-Content -LiteralPath $runFile -Raw | ConvertFrom-Json).total -eq 1000) -and ((Get-Content -LiteralPath $runFile -Raw | ConvertFrom-Json).estimate -eq $true))
+Remove-Item -LiteralPath $runFile -Force -ErrorAction SilentlyContinue
+$argsScript = Join-Path ([IO.Path]::GetTempPath()) ("syntrac-args-test-{0}.ps1" -f [guid]::NewGuid().ToString('N'))
+Set-Content -LiteralPath $argsScript -Value 'Write-Output $args.Count'
+$spaced = Invoke-CollectorWithProgress -Executable $shell -Arguments @('-NoProfile', '-File', $argsScript, 'a b', 'c') -ProgressFile '' -Label 'x' -TotalBytes 0
+Remove-Item -LiteralPath $argsScript -Force
+Assert-That 'an argument with a space stays one argument' ((@($spaced.Lines) -contains '2'))
+
+# --- copying with progress
+$sourceFile = Join-Path ([IO.Path]::GetTempPath()) ("syntrac-copy-src-{0}.bin" -f [guid]::NewGuid().ToString('N'))
+$targetFile = $sourceFile + '.copy'
+[IO.File]::WriteAllBytes($sourceFile, (New-Object byte[] (3MB + 123)))
+$copied = Copy-FileWithProgress -From $sourceFile -To $targetFile -ProgressFile '' -Label 'Copying' -DoneBefore 0 -TotalBytes 3MB
+Assert-That 'a copy has the same size as the original and reports the bytes it copied' ((Get-Item -LiteralPath $targetFile).Length -eq (3MB + 123) -and $copied -eq (3MB + 123))
+Remove-Item -LiteralPath $sourceFile, $targetFile -Force
+
 if ($script:failures -gt 0) { Write-Host "$($script:failures) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'data root helpers: all passed'
 exit 0
