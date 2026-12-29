@@ -163,3 +163,10 @@ pub struct PurgeCounts {
     pub processes: u64,
     pub metric_samples: u64,
 }
+
+/// One bounded purge pass: what it removed, and whether older detail than the cutoff is still waiting.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PurgeSlice {
+    pub counts: PurgeCounts,
+    pub more_remains: bool,
+}

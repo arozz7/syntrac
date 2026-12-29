@@ -30,6 +30,7 @@ fn sample_status() -> StatusReport {
             max_lag_ms: 1014,
             future_events: 0,
             silent_secs: 240,
+            dropped_last_hour: Some(5),
         }),
         storage: None,
     }

@@ -25,6 +25,13 @@ const BACKLOG_PAUSE: Duration = Duration::from_secs(1);
 /// One purge pass removes at most this much detail (about a second of work), so a long backlog never holds up the loop.
 const PURGE_SPAN: Duration = Duration::from_secs(3600);
 
+/// ...and within that, about this many events a pass. The single writer is held for the whole pass and the collector's loop cannot
+/// drain ETW meanwhile (its buffer holds about 80 seconds), so a pass must stay short even on a slow or busy drive.
+const PURGE_SLICE_EVENTS: usize = 1_000;
+
+/// Free pages handed back to the drive after a pass: a few megabytes at most, so that is short too.
+const RECLAIM_PAGES: u32 = 2_048;
+
 #[derive(Debug, Clone, Copy)]
 pub struct CollectorSettings {
     pub flow_window: Duration,
@@ -346,17 +353,24 @@ where
             self.next_purge_at = after(now, BACKLOG_PAUSE);
         }
 
-        match self.repo.purge_before(step.cutoff) {
-            Ok(counts) => {
+        let started = std::time::Instant::now();
+        match self.repo.purge_slice(step.cutoff, PURGE_SLICE_EVENTS) {
+            Ok(slice) => {
+                if slice.more_remains {
+                    self.next_purge_at = after(now, BACKLOG_PAUSE);
+                }
+                let counts = slice.counts;
                 info!(
                     events = counts.events,
                     processes = counts.processes,
                     metric_samples = counts.metric_samples,
+                    more = slice.more_remains || step.more_remains,
+                    purge_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                     "Old data purged"
                 );
                 report.purged = Some(counts);
-                // Hand the freed pages back to the drive. Not fatal: the next purge tries again.
-                if let Err(error) = StorageStats::reclaim_space(&mut self.repo) {
+                // Hand some of the freed pages back to the drive. Not fatal: the next pass tries again.
+                if let Err(error) = StorageStats::reclaim_some_space(&mut self.repo, RECLAIM_PAGES) {
                     warn!(%error, "Could not return freed database space to the drive");
                 }
             }

@@ -3,6 +3,7 @@
 //! The run loop calls `publish` after each pass (a cheap write lock); the pipe's connection threads call `handle`
 //! (a read lock). Nothing here touches the database or the collector, so a slow client can never slow collection.
 
+use std::collections::VecDeque;
 use std::sync::RwLock;
 
 use syntrac_collector::etw_stats::EtwReport;
@@ -15,6 +16,12 @@ use crate::{StorageSnapshot, Totals};
 
 /// Quiet for this long is worth saying out loud in the text status. (A few quiet seconds are normal.)
 pub const ETW_SILENT_WARNING_SECS: u64 = 60;
+
+/// "Recent" drops are those of this long.
+const DROP_WINDOW_MICROS: i64 = 3_600 * 1_000_000;
+
+/// One reading of the drop counter is kept this often, so an hour of history stays a few hundred entries.
+const DROP_SAMPLE_EVERY_MICROS: i64 = 10 * 1_000_000;
 
 /// Facts that never change while the collector runs.
 pub struct BoardInfo {
@@ -31,6 +38,26 @@ struct Latest {
     etw: Option<EtwStatus>,
     last_tick: Option<Timestamp>,
     storage: Option<StorageStatus>,
+    /// (when, lifetime dropped) readings, oldest first. The first one at or before the window start is the baseline.
+    drops: VecDeque<(i64, u64)>,
+}
+
+impl Latest {
+    /// Notes the counter and returns how many were dropped within the window ending at `at`.
+    fn dropped_in_window(&mut self, at: i64, dropped: u64) -> u64 {
+        if dropped < self.drops.back().map_or(0, |(_, last)| *last) {
+            self.drops.clear(); // the counter went backwards (a new trace session): start over from here
+            self.drops.push_back((at, 0));
+        }
+        if self.drops.back().is_none_or(|(when, _)| at - when >= DROP_SAMPLE_EVERY_MICROS) {
+            self.drops.push_back((at, dropped));
+        }
+        let window_start = at - DROP_WINDOW_MICROS;
+        while self.drops.get(1).is_some_and(|(when, _)| *when <= window_start) {
+            self.drops.pop_front();
+        }
+        dropped.saturating_sub(self.drops.front().map_or(0, |(_, base)| *base))
+    }
 }
 
 pub struct StatusBoard<C> {
@@ -41,7 +68,15 @@ pub struct StatusBoard<C> {
 
 impl<C: Clock> StatusBoard<C> {
     pub fn new(info: BoardInfo, clock: C) -> Self {
-        Self { info, clock, latest: RwLock::new(Latest::default()) }
+        // Nothing had been dropped when the collector started.
+        let mut latest = Latest::default();
+        latest.drops.push_back((info.started_at.as_micros(), 0));
+        Self { info, clock, latest: RwLock::new(latest) }
+    }
+
+    /// How many drop readings are being kept (for the bound on memory).
+    pub fn drop_history_len(&self) -> usize {
+        self.latest.read().map_or(0, |latest| latest.drops.len())
     }
 
     /// Records the state after a collector pass. A poisoned lock is ignored: status is best-effort.
@@ -56,6 +91,7 @@ impl<C: Clock> StatusBoard<C> {
                 metrics_errors: totals.metrics_errors,
                 storage_errors: totals.storage_errors,
             };
+            let recent = etw.map(|report| latest.dropped_in_window(at.as_micros(), report.dropped));
             latest.etw = etw.map(|report| EtwStatus {
                 received: report.received,
                 dropped: report.dropped,
@@ -63,6 +99,7 @@ impl<C: Clock> StatusBoard<C> {
                 max_lag_ms: report.max_lag_ms,
                 future_events: report.future_events,
                 silent_secs: etw_silent_secs,
+                dropped_last_hour: recent,
             });
             latest.last_tick = Some(at);
         }
@@ -179,6 +216,9 @@ pub fn format_status(report: &StatusReport) -> String {
                 "ETW:              {} received, {} DROPPED, {} parse errors, max lag {} ms",
                 etw.received, etw.dropped, etw.parse_errors, etw.max_lag_ms
             );
+            if let Some(recent) = etw.dropped_last_hour {
+                let _ = writeln!(out, "                  {recent} of the dropped events were in the last hour");
+            }
             if etw.silent_secs >= ETW_SILENT_WARNING_SECS {
                 let _ = writeln!(
                     out,

@@ -27,6 +27,13 @@ pub trait StorageStats {
 
     /// Hands free pages back to the drive. Must be safe to call at any time; may do nothing.
     fn reclaim_space(&mut self) -> Result<(), RepoError>;
+
+    /// Hands back at most `max_pages` free pages, so one call is short and never holds up the single writer. A store with no cheaper
+    /// way keeps this default and does all of it.
+    fn reclaim_some_space(&mut self, max_pages: u32) -> Result<(), RepoError> {
+        let _ = max_pages;
+        self.reclaim_space()
+    }
 }
 
 /// Free space on the drive that holds the database.

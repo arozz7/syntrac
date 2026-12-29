@@ -40,6 +40,14 @@ describe('StatusBanner', () => {
     expect(screen.getByRole('status').textContent).not.toContain('dropped');
   });
 
+  it('names only the last hour when the collector can say, so an old total stays out of the way', () => {
+    const { rerender } = render(<StatusBanner health={health({ etwDropped: 1197747, etwDroppedLastHour: 56075 })} />);
+    expect(screen.getByRole('status').textContent).toContain('56075 events dropped in the last hour');
+    expect(screen.getByRole('status').textContent).not.toContain('1197747');
+    rerender(<StatusBanner health={health({ etwDropped: 1197747, etwDroppedLastHour: 0 })} />);
+    expect(screen.getByRole('status').textContent).not.toContain('dropped');
+  });
+
   it('copes with an offline collector that has never written anything', () => {
     render(
       <StatusBanner

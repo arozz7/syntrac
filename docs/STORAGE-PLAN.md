@@ -213,3 +213,11 @@ listening ports) once those are collected.
 | Rollup bugs silently distort history | Pure functions with exact-value tests, idempotence, watermark; detail is never purged before it is rolled up |
 | Data drive missing at boot | Clear error and retry; never creates a new empty database elsewhere |
 | Compact layout hides data from older UI versions | The UI already reports a schema mismatch as its own state instead of failing |
+
+## Update 0.9.3: purging in short passes
+
+Measured on the live database (2026-12-29): one hourly purge of about 29 000 events held the single writer for about two minutes on a
+busy drive, the collector's loop could not drain ETW (its buffer holds about 80 seconds), and 56 000 events were dropped. A purge pass
+is now a slice of about 1 000 events (`Retention::purge_slice`), one second apart while more is due, and each pass hands back at most
+2 048 free pages (`StorageStats::reclaim_some_space`); the log is truncated only when it has grown large. The status report also says
+how many events were dropped in the last hour (`dropped_last_hour`), and the app warns about those, not the lifetime total.

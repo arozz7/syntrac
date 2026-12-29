@@ -37,6 +37,8 @@ pub struct HealthView {
     pub pid: Option<u32>,
     pub uptime_secs: Option<u64>,
     pub etw_dropped: Option<u64>,
+    /// Drops in the last hour only; `None` from a service that cannot say.
+    pub etw_dropped_last_hour: Option<u64>,
     pub etw_silent_secs: Option<u64>,
     pub data_age_secs: Option<u64>,
     /// The database and its drive, when the collector reports them.
@@ -52,6 +54,7 @@ impl HealthView {
             pid: None,
             uptime_secs: None,
             etw_dropped: None,
+            etw_dropped_last_hour: None,
             etw_silent_secs: None,
             data_age_secs,
             storage: None,
@@ -77,9 +80,18 @@ pub fn assess_health(
     match pipe {
         Ok(report) => {
             let dropped = report.etw.map(|etw| etw.dropped);
+            // What to warn about: the last hour's drops when the service says so (a total from days ago is not news), otherwise,
+            // from an older service, the lifetime total.
+            let (warn_dropped, window) = match report.etw {
+                Some(etw) => match etw.dropped_last_hour {
+                    Some(recent) => (Some(recent), " in the last hour"),
+                    None => (Some(etw.dropped), ""),
+                },
+                None => (None, ""),
+            };
             let silent = report.etw.map(|etw| etw.silent_secs);
             let storage_level = report.storage.map(|storage| storage.level);
-            let (state, message) = match (data_age_secs, storage_level, silent, dropped) {
+            let (state, message) = match (data_age_secs, storage_level, silent, warn_dropped) {
                 (Some(age), _, _, _) if age > STALE_AFTER_SECS => {
                     (HealthState::Stale, format!("The collector is running but its newest data is {age} s old."))
                 }
@@ -104,7 +116,7 @@ pub fn assess_health(
                 ),
                 (_, _, _, Some(dropped)) if dropped > 0 => (
                     HealthState::Running,
-                    format!("The collector is running, but {dropped} ETW events were dropped because it fell behind."),
+                    format!("The collector is running, but {dropped} ETW events were dropped{window} because it fell behind."),
                 ),
                 _ => (HealthState::Running, "The collector is running.".to_owned()),
             };
@@ -115,6 +127,7 @@ pub fn assess_health(
                 pid: Some(report.pid),
                 uptime_secs: Some(report.uptime_secs),
                 etw_dropped: dropped,
+                etw_dropped_last_hour: report.etw.and_then(|etw| etw.dropped_last_hour),
                 etw_silent_secs: silent,
                 data_age_secs,
                 storage: report.storage.map(StorageView::from),

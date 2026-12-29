@@ -7,7 +7,7 @@ use syntrac_core::{
     CpuBreakdown, CpuContribution, Destination, EventEnvelope, EventPayload, EventQuery, EventRepository, FlowQueries,
     FlowRow, GpuBreakdown, GpuContribution, MemoryBreakdown, MemoryContribution, MetricsRepository, MetricsSample,
     ProcessFilter, ProcessInstanceId, ProcessQueries, ProcessRecord, ProcessRepository, ProgramTraffic, PurgeCounts,
-    RepoError, Retention, SystemPoint, Timestamp,
+    PurgeSlice, RepoError, Retention, SystemPoint, Timestamp,
 };
 
 #[derive(Debug, Default)]
@@ -462,5 +462,17 @@ impl Retention for InMemoryRepository {
             processes: (processes_before - self.processes.len()) as u64,
             metric_samples: (metrics_before - self.metrics.len()) as u64,
         })
+    }
+
+    fn purge_slice(&mut self, cutoff: Timestamp, max_events: usize) -> Result<PurgeSlice, RepoError> {
+        let mut due: Vec<Timestamp> = self.events.iter().map(|e| e.ts).filter(|ts| *ts < cutoff).collect();
+        due.sort();
+        let slice_cutoff = match due.get(max_events.saturating_sub(1)) {
+            Some(ts) if due.len() > max_events => Timestamp::from_micros(ts.as_micros() + 1),
+            _ => cutoff,
+        };
+        let more_remains = due.iter().any(|ts| *ts >= slice_cutoff);
+        let counts = self.purge_before(if more_remains { slice_cutoff } else { cutoff })?;
+        Ok(PurgeSlice { counts, more_remains })
     }
 }

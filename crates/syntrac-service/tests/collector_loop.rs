@@ -586,3 +586,34 @@ fn a_long_backlog_of_old_detail_is_purged_an_hour_at_a_time_one_second_apart() {
     assert_eq!(stored(&collector).len(), 0, "the backlog is gone");
     assert_eq!(passes, 30, "30 hours at an hour a pass (a final pass that finds nothing left removes nothing)");
 }
+
+#[test]
+fn one_busy_hour_of_old_detail_is_purged_in_short_passes_so_the_loop_keeps_draining() {
+    let now = 10 * 24 * 3600;
+    let mut repo = InMemoryRepository::default();
+    let mut f = EventFactory::default();
+    // 2 500 events within one hour, one a second, far older than the one-day retention.
+    let events: Vec<_> = (0..2_500).map(|i| f.make(at_secs(100 + i), dns_query(1, "old.example", &[]))).collect();
+    repo.append(&events).unwrap();
+    let wide = CollectorSettings {
+        rollup: RollupSettings { settle: Duration::from_secs(300), max_hours_per_pass: 500 },
+        ..settings()
+    };
+    let clock = ManualClock::new(at_secs(now));
+    let mut collector = Collector::new(wide, vec![], None, repo, clock.clone());
+
+    assert_eq!(collector.tick().purged.expect("the first pass").events, 1_000, "a pass is a slice, not the whole hour");
+    assert_eq!(stored(&collector).len(), 1_500);
+    assert!(collector.tick().purged.is_none(), "the same instant: the short pause between passes has not passed");
+
+    clock.set(at_secs(now + 1));
+    assert_eq!(collector.tick().purged.expect("the second pass").events, 1_000);
+    clock.set(at_secs(now + 2));
+    assert_eq!(collector.tick().purged.expect("the last pass").events, 500);
+    assert_eq!(stored(&collector).len(), 0);
+
+    clock.set(at_secs(now + 3));
+    assert_eq!(collector.tick().purged.expect("a final pass that finds nothing left").events, 0);
+    clock.set(at_secs(now + 4));
+    assert!(collector.tick().purged.is_none(), "nothing more remains, so the next purge waits for the interval");
+}

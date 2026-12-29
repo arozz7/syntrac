@@ -24,6 +24,7 @@ export function health(overrides: Partial<HealthView> = {}): HealthView {
     pid: 4242,
     uptimeSecs: 3600,
     etwDropped: 0,
+    etwDroppedLastHour: null,
     etwSilentSecs: 0,
     dataAgeSecs: 3,
     storage: null,

@@ -25,7 +25,15 @@ fn report_silent(dropped: u64, silent_secs: u64) -> StatusReport {
         etw_enabled: true,
         last_tick_at_micros: Some(10_000 * SEC),
         totals: CollectorTotals::default(),
-        etw: Some(EtwStatus { received: 100, dropped, parse_errors: 0, max_lag_ms: 5, future_events: 0, silent_secs }),
+        etw: Some(EtwStatus {
+            received: 100,
+            dropped,
+            parse_errors: 0,
+            max_lag_ms: 5,
+            future_events: 0,
+            silent_secs,
+            dropped_last_hour: None,
+        }),
         storage: None,
     }
 }
@@ -183,8 +191,15 @@ fn paused_collection_is_degraded_and_says_detail_is_not_being_recorded() {
 fn a_paused_collector_outranks_a_silent_etw_in_the_message() {
     use syntrac_ipc::protocol::StorageLevel;
     let mut report = report_with_storage(StorageLevel::Paused);
-    report.etw =
-        Some(EtwStatus { received: 1, dropped: 0, parse_errors: 0, max_lag_ms: 0, future_events: 0, silent_secs: 600 });
+    report.etw = Some(EtwStatus {
+        received: 1,
+        dropped: 0,
+        parse_errors: 0,
+        max_lag_ms: 0,
+        future_events: 0,
+        silent_secs: 600,
+        dropped_last_hour: None,
+    });
     let health = assess_health(Ok(report), data_age(2), now());
     assert!(health.message.to_lowercase().contains("paused"), "{}", health.message);
 }
@@ -194,4 +209,34 @@ fn stale_data_still_comes_first() {
     use syntrac_ipc::protocol::StorageLevel;
     let health = assess_health(Ok(report_with_storage(StorageLevel::Paused)), data_age(300), now());
     assert_eq!(health.state, HealthState::Stale);
+}
+
+fn report_with_recent_drops(lifetime: u64, last_hour: Option<u64>) -> StatusReport {
+    let mut report = report(lifetime);
+    if let Some(etw) = report.etw.as_mut() {
+        etw.dropped_last_hour = last_hour;
+    }
+    report
+}
+
+#[test]
+fn drops_that_are_all_old_leave_the_health_message_calm_but_keep_the_lifetime_count() {
+    let health = assess_health(Ok(report_with_recent_drops(1_197_747, Some(0))), data_age(2), now());
+    assert_eq!(health.state, HealthState::Running);
+    assert_eq!(health.message, "The collector is running.");
+    assert_eq!(health.etw_dropped, Some(1_197_747));
+}
+
+#[test]
+fn recent_drops_are_reported_as_the_last_hour_not_the_lifetime_total() {
+    let health = assess_health(Ok(report_with_recent_drops(1_197_747, Some(56_075))), data_age(2), now());
+    assert_eq!(health.state, HealthState::Running);
+    assert!(health.message.contains("56075") && health.message.contains("last hour"), "{}", health.message);
+    assert!(!health.message.contains("1197747"), "{}", health.message);
+}
+
+#[test]
+fn a_service_that_cannot_say_what_was_recent_is_judged_by_its_lifetime_total_as_before() {
+    let health = assess_health(Ok(report_with_recent_drops(12, None)), data_age(2), now());
+    assert!(health.message.contains("12") && health.message.to_lowercase().contains("dropped"), "{}", health.message);
 }

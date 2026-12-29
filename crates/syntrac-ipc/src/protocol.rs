@@ -144,6 +144,9 @@ pub struct EtwStatus {
     /// counter reveals. Absent in replies from older services, which reads as 0.
     #[serde(default)]
     pub silent_secs: u64,
+    /// Events lost in the last hour only. Absent in replies from older services, which only know the lifetime total above.
+    #[serde(default)]
+    pub dropped_last_hour: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -38,7 +38,12 @@ export function StatusBanner({ health, nowMs }: { health: HealthView | undefined
   if (health.etwSilentSecs !== null && health.etwSilentSecs >= ETW_SILENCE_WORTH_SHOWING_SECS) {
     details.push(`ETW silent ${formatDuration(health.etwSilentSecs)}`);
   }
-  if (health.etwDropped !== null && health.etwDropped > 0) {
+  if (health.etwDroppedLastHour !== null) {
+    // A collector that can say what is recent: an old total is not news.
+    if (health.etwDroppedLastHour > 0) {
+      details.push(`${health.etwDroppedLastHour} events dropped in the last hour`);
+    }
+  } else if (health.etwDropped !== null && health.etwDropped > 0) {
     details.push(`${health.etwDropped} events dropped`);
   }
   if (health.storage) {

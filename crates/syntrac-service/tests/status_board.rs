@@ -188,3 +188,43 @@ fn the_text_status_says_so_when_the_guard_is_trimming_or_collection_is_paused() 
     board.publish_storage(Some(snapshot(GuardLevel::Paused)));
     assert!(syntrac_service::format_status(&status(&board)).contains("PAUSED"));
 }
+
+fn etw_with_dropped(dropped: u64) -> EtwReport {
+    EtwReport {
+        received: 1_000,
+        dropped,
+        parse_errors: vec![],
+        parse_errors_total: 0,
+        max_lag_ms: 0,
+        max_ahead_ms: 0,
+        future_events: 0,
+    }
+}
+
+#[test]
+fn the_status_counts_only_the_drops_of_the_last_hour_beside_the_lifetime_total() {
+    let clock = ManualClock::new(Timestamp::from_micros(100 * SEC));
+    let board = board(&clock, true);
+
+    board.publish(Totals::default(), Some(&etw_with_dropped(100)), 0, Timestamp::from_micros(111 * SEC));
+    let first = status(&board).etw.unwrap();
+    assert_eq!((first.dropped, first.dropped_last_hour), (100, Some(100)), "everything since the start is recent");
+
+    // An hour and a bit later with no new drops: the lifetime total stays, the recent count is back to zero.
+    board.publish(Totals::default(), Some(&etw_with_dropped(100)), 0, Timestamp::from_micros(3_801 * SEC));
+    let quiet = status(&board).etw.unwrap();
+    assert_eq!((quiet.dropped, quiet.dropped_last_hour), (100, Some(0)));
+
+    board.publish(Totals::default(), Some(&etw_with_dropped(130)), 0, Timestamp::from_micros(3_811 * SEC));
+    assert_eq!(status(&board).etw.unwrap().dropped_last_hour, Some(30), "only the new ones");
+}
+
+#[test]
+fn many_publishes_do_not_grow_the_drop_history_without_bound() {
+    let clock = ManualClock::new(Timestamp::from_micros(100 * SEC));
+    let board = board(&clock, true);
+    for second in 0..50_000_i64 {
+        board.publish(Totals::default(), Some(&etw_with_dropped(1)), 0, Timestamp::from_micros((101 + second) * SEC));
+    }
+    assert!(board.drop_history_len() <= 400, "one sample every ten seconds over an hour: {}", board.drop_history_len());
+}

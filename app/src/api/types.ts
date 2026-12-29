@@ -25,6 +25,8 @@ export interface HealthView {
   pid: number | null;
   uptimeSecs: number | null;
   etwDropped: number | null;
+  /** Events dropped in the last hour only (null from a collector that cannot say). */
+  etwDroppedLastHour: number | null;
   /** Seconds since ETW last delivered an event (null when ETW is not running). */
   etwSilentSecs: number | null;
   dataAgeSecs: number | null;

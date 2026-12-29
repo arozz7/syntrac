@@ -58,6 +58,9 @@ fn pragma_u64(store: &SqliteStore, name: &str) -> Result<u64, RepoError> {
     Ok(u64::try_from(value).unwrap_or(0))
 }
 
+/// A log of this many pages (about 16 MB) is worth truncating after a reclaim.
+const LARGE_LOG_FRAMES: i64 = 4_096;
+
 impl StorageStats for SqliteStore {
     fn usage(&self) -> Result<DatabaseUsage, RepoError> {
         let page_size = pragma_u64(self, "page_size")?;
@@ -86,5 +89,22 @@ impl StorageStats for SqliteStore {
             while rows.next().map_err(backend)?.is_some() {}
         }
         self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).map_err(backend)
+    }
+
+    fn reclaim_some_space(&mut self, max_pages: u32) -> Result<(), RepoError> {
+        // Frees at most `max_pages` pages (a short write), then folds the log into the file WITHOUT waiting for anyone. Only a log
+        // that has grown large is truncated, so the file does not keep a big log around; a small one is cheap to leave.
+        {
+            let mut statement =
+                self.conn.prepare(&format!("PRAGMA incremental_vacuum({max_pages})")).map_err(backend)?;
+            let mut rows = statement.query([]).map_err(backend)?;
+            while rows.next().map_err(backend)?.is_some() {}
+        }
+        let log_frames: i64 =
+            self.conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| row.get(1)).map_err(backend)?;
+        if log_frames > LARGE_LOG_FRAMES {
+            self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).map_err(backend)?;
+        }
+        Ok(())
     }
 }

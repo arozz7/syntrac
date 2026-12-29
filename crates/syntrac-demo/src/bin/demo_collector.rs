@@ -74,6 +74,7 @@ impl Demo {
                 max_lag_ms: 3,
                 future_events: 0,
                 silent_secs: 0,
+                dropped_last_hour: Some(0),
             }),
             storage: Some(StorageStatus {
                 level: StorageLevel::Ok,

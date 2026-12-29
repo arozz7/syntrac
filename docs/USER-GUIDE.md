@@ -360,6 +360,9 @@ minutes to load, and some servers give up waiting for their model after a fixed 
   rebuild the app from the same checkout.
 - **Stale or Degraded.** Read the banner: it says what is not being recorded (for example ETW delivering no events, or detail
   collection paused because the data drive is nearly full). `syntrac-service.exe --status` asks the running service the same question.
+- **"N events were dropped in the last hour".** The collector fell behind for a while, usually because the data drive was busy, and some
+  events were lost. The banner counts only the last hour, so it clears by itself. If it keeps coming back, find out what else is using that
+  drive; the service log (`purge_ms` on each "Old data purged" line) shows whether the purge is the cause.
 - **Nothing in Findings.** Normal for the first days (see above). Check that `detect_enabled = true` and that the Findings screen's first
   line says detection has been on since a date.
 - **No GPU figures.** Check the service log for "The GPU counters are not available on this machine". Some drivers and virtual machines do

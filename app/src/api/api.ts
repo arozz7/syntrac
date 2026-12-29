@@ -215,6 +215,7 @@ export const tauriApi: Api = {
         pid: null,
         uptimeSecs: null,
         etwDropped: null,
+        etwDroppedLastHour: null,
         etwSilentSecs: null,
         dataAgeSecs: null,
         storage: null,

@@ -4,7 +4,7 @@
 
 use syntrac_core::{
     Destination, EventCategory, EventQuery, EventRepository, FlowQueries, MetricsRepository, ProcessFilter,
-    ProcessInstanceId, ProcessQueries, ProcessRecord, ProcessRepository, RepoError, Retention, Timestamp,
+    ProcessInstanceId, ProcessQueries, ProcessRecord, ProcessRepository, PurgeCounts, RepoError, Retention, Timestamp,
 };
 
 use crate::fixtures::{
@@ -377,6 +377,9 @@ where
     purge_removes_only_data_older_than_the_cutoff(make());
     purging_twice_is_harmless(make());
     purging_removes_a_flow_event_together_with_its_flow(make());
+    a_sliced_purge_takes_the_oldest_first_and_ends_where_a_full_purge_would(make());
+    a_slice_never_leaves_a_flow_without_its_event(make());
+    a_slice_with_nothing_due_removes_nothing_and_says_so(make());
 }
 
 fn purge_removes_only_data_older_than_the_cutoff<R>(mut repo: R)
@@ -413,6 +416,71 @@ where
     assert!(repo.get(ended_late.id).unwrap().is_some(), "ended after the cutoff: kept");
     assert!(repo.get(still_running.id).unwrap().is_some(), "still running: always kept");
     assert_eq!(repo.cpu_breakdown(at_secs(0), at_secs(100), 10).unwrap().window_samples, 1);
+}
+
+/// Ten events, one second apart from t=1, with a process that ended at t=2 and a metric sample at every event: slices of three.
+fn a_sliced_purge_takes_the_oldest_first_and_ends_where_a_full_purge_would<R>(mut repo: R)
+where
+    R: EventRepository + ProcessRepository + MetricsRepository + Retention,
+{
+    let mut f = EventFactory::default();
+    let events: Vec<_> = (1..=10).map(|at| f.make(at_secs(at), dns_query(1, "x.example", &[]))).collect();
+    repo.append(&events).unwrap();
+    let ended = running_process(1, at_secs(0));
+    repo.record_start(ended.clone()).unwrap();
+    repo.record_exit(ended.id, at_secs(2), None).unwrap();
+    for at in 1..=10 {
+        repo.append_metrics(&metrics_sample(at, 10.0, vec![], 0.0, 0)).unwrap();
+    }
+
+    let first = repo.purge_slice(at_secs(9), 3).unwrap();
+    assert_eq!(first.counts.events, 3, "the three oldest");
+    assert!(first.more_remains);
+    assert_eq!(repo.query(&EventQuery::default()).unwrap().first().map(|e| e.ts), Some(at_secs(4)));
+    assert_eq!(first.counts.metric_samples, 3, "the samples older than the slice go with it");
+    assert_eq!(first.counts.processes, 1, "a process that ended inside the slice goes with it");
+
+    let second = repo.purge_slice(at_secs(9), 3).unwrap();
+    assert_eq!((second.counts.events, second.more_remains), (3, true));
+    let third = repo.purge_slice(at_secs(9), 3).unwrap();
+    assert_eq!((third.counts.events, third.more_remains), (2, false), "the last two due ones: nothing more remains");
+
+    let remaining: Vec<_> = repo.query(&EventQuery::default()).unwrap().iter().map(|e| e.ts).collect();
+    assert_eq!(remaining.len(), 2, "t=9 and t=10 are at or after the cutoff and stay");
+}
+
+fn a_slice_never_leaves_a_flow_without_its_event<R>(mut repo: R)
+where
+    R: EventRepository + FlowQueries + Retention,
+{
+    let mut f = EventFactory::default();
+    let owner = ProcessInstanceId::from_pid_and_creation(10, at_secs(1));
+    let mut events = Vec::new();
+    for at in [10, 20, 30] {
+        let mut e = f.make(at_secs(at), net_flow(10, BEACON_TARGET, 1, 1, at));
+        e.process_instance_id = Some(owner);
+        events.push(e);
+    }
+    repo.append(&events).unwrap();
+
+    let slice = repo.purge_slice(at_secs(100), 2).unwrap();
+
+    assert!(slice.more_remains);
+    let kept = repo.query(&EventQuery::default()).unwrap();
+    assert_eq!(kept.len(), 1);
+    let destinations = repo.top_destinations(at_secs(0), at_secs(100), 10).unwrap();
+    assert_eq!(destinations.iter().map(|d| d.flow_count).sum::<u32>(), 1, "one event, one flow");
+}
+
+fn a_slice_with_nothing_due_removes_nothing_and_says_so<R>(mut repo: R)
+where
+    R: EventRepository + Retention,
+{
+    let mut f = EventFactory::default();
+    repo.append(&[f.make(at_secs(50), dns_query(1, "new.example", &[]))]).unwrap();
+    let slice = repo.purge_slice(at_secs(10), 5).unwrap();
+    assert_eq!((slice.counts, slice.more_remains), (PurgeCounts::default(), false));
+    assert_eq!(repo.query(&EventQuery::default()).unwrap().len(), 1);
 }
 
 fn purging_twice_is_harmless<R>(mut repo: R)

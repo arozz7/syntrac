@@ -82,6 +82,31 @@ fn the_file_shrinks_after_a_purge_and_a_reclaim() {
 }
 
 #[test]
+fn a_bounded_reclaim_frees_at_most_that_many_pages_and_repeated_calls_finish_the_job() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("syntrac.db");
+    let mut store = SqliteStore::open(&path).unwrap();
+    store.append(&bulk_events(20_000)).unwrap();
+    let _ = store.reclaim_space();
+    store.purge_before(Timestamp::from_micros(i64::MAX)).unwrap();
+    let before = store.usage().unwrap().reclaimable_bytes;
+    assert!(before > 0);
+
+    store.reclaim_some_space(10).unwrap();
+    let after_one = store.usage().unwrap().reclaimable_bytes;
+    assert!(after_one < before, "some space came back");
+    assert!(before - after_one <= 10 * 4096, "no more than ten pages: {before} -> {after_one}");
+
+    for _ in 0..10_000 {
+        if store.usage().unwrap().reclaimable_bytes == 0 {
+            break;
+        }
+        store.reclaim_some_space(500).unwrap();
+    }
+    assert_eq!(store.usage().unwrap().reclaimable_bytes, 0);
+}
+
+#[test]
 fn reclaiming_works_while_a_reader_is_connected() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("syntrac.db");

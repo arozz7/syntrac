@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::event::{EventCategory, EventEnvelope};
 use crate::flow::{Destination, FlowRow, ProgramTraffic};
 use crate::identity::ProcessInstanceId;
-use crate::metrics::{CpuBreakdown, GpuBreakdown, MemoryBreakdown, MetricsSample, PurgeCounts, SystemPoint};
+use crate::metrics::{
+    CpuBreakdown, GpuBreakdown, MemoryBreakdown, MetricsSample, PurgeCounts, PurgeSlice, SystemPoint,
+};
 use crate::time::Timestamp;
 
 #[derive(Debug, thiserror::Error)]
@@ -144,6 +146,11 @@ pub trait FlowQueries {
 /// Running processes are kept; ended processes are removed once they ended before the cutoff.
 pub trait Retention {
     fn purge_before(&mut self, cutoff: Timestamp) -> Result<PurgeCounts, RepoError>;
+
+    /// The same removal in a bounded pass: at least `max_events` events when that many are due (every event of the last instant is taken too, so a pass always makes progress) and what goes
+    /// with them, oldest first. `more_remains` says older detail than the cutoff is still there, so the caller comes back soon. Short
+    /// passes keep the single writer free to take the collector's data between them.
+    fn purge_slice(&mut self, cutoff: Timestamp, max_events: usize) -> Result<PurgeSlice, RepoError>;
 }
 
 /// A producer of raw, uncorrelated events. Real sources (ETW) buffer internally;

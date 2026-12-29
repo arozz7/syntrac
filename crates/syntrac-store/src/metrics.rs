@@ -3,8 +3,8 @@
 use rusqlite::{params, OptionalExtension};
 use syntrac_core::{
     CpuBreakdown, CpuContribution, GpuBreakdown, GpuContribution, MemoryBreakdown, MemoryContribution,
-    MetricsRepository, MetricsSample, OtherProcesses, PurgeCounts, RepoError, Retention, SystemMetrics, SystemPoint,
-    Timestamp,
+    MetricsRepository, MetricsSample, OtherProcesses, PurgeCounts, PurgeSlice, RepoError, Retention, SystemMetrics,
+    SystemPoint, Timestamp,
 };
 
 use crate::codec::{instance_from_blob, instance_to_blob, to_i64, to_u64, IdBytes};
@@ -318,5 +318,39 @@ impl Retention for SqliteStore {
 
         tx.commit().map_err(backend)?;
         Ok(PurgeCounts { events: events as u64, processes: processes as u64, metric_samples: metric_samples as u64 })
+    }
+
+    fn purge_slice(&mut self, cutoff: Timestamp, max_events: usize) -> Result<PurgeSlice, RepoError> {
+        // The timestamp of the last event this pass will take, by the time index: an index walk of `max_events` rows, no more.
+        let skip = i64::try_from(max_events.saturating_sub(1)).unwrap_or(i64::MAX);
+        let last: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT ts FROM events WHERE ts < ?1 ORDER BY ts LIMIT 1 OFFSET ?2",
+                params![cutoff.as_micros(), skip],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(backend)?;
+        let Some(last) = last else {
+            let counts = self.purge_before(cutoff)?;
+            return Ok(PurgeSlice { counts, more_remains: false });
+        };
+        // Everything at or before that instant goes (so a pass always makes progress); is anything due left after it?
+        let slice_cutoff = Timestamp::from_micros(last.saturating_add(1));
+        let more_remains = slice_cutoff < cutoff
+            && self
+                .conn
+                .query_row(
+                    "SELECT 1 FROM events WHERE ts >= ?1 AND ts < ?2 LIMIT 1",
+                    params![slice_cutoff.as_micros(), cutoff.as_micros()],
+                    |_| Ok(()),
+                )
+                .optional()
+                .map_err(backend)?
+                .is_some();
+        // With nothing due left after this pass, it runs to the cutoff, so old process records and samples go too.
+        let counts = self.purge_before(if more_remains { slice_cutoff } else { cutoff })?;
+        Ok(PurgeSlice { counts, more_remains })
     }
 }
